@@ -1,0 +1,27 @@
+# Environment
+.env
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.venv/
+venv/
+ENV/
+
+# Data & Database
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/oauth.json
+data/headers.json
+
+# Node & Frontend
+node_modules/
+dist/
+.svelte-kit/
+.vite/
+
+# Docker
+.docker/

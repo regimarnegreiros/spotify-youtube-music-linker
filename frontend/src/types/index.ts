@@ -1,0 +1,76 @@
+export interface PlatformStatus {
+  spotify_connected: boolean;
+  spotify_user?: string | null;
+  ytmusic_connected: boolean;
+  ytmusic_user?: string | null;
+  auto_sync_interval: number;
+}
+
+export interface LinkedPlaylist {
+  id: number;
+  name: string;
+  spotify_id: string;
+  ytmusic_id: string;
+  is_liked_mirror: boolean;
+  sync_enabled: boolean;
+  is_unlinked?: boolean;
+  unlinked_reason?: string | null;
+  spotify_track_count: number;
+  ytmusic_track_count: number;
+  last_synced_at?: string | null;
+}
+
+export interface TrackItem {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  duration_ms: number;
+  duration_str: string;
+  preview_url?: string | null;
+  image_url?: string | null;
+  external_url?: string | null;
+}
+
+export interface SideBySideTrackPair {
+  pair_id: string;
+  spotify_track?: TrackItem | null;
+  ytmusic_track?: TrackItem | null;
+  status: 'EXACT_MATCH' | 'MANUAL_LINK' | 'UNMATCHED_SPOTIFY' | 'UNMATCHED_YTM';
+  duration_diff_sec?: number | null;
+  is_playing?: boolean;
+}
+
+export interface SideBySideComparisonResponse {
+  playlist_id: number;
+  playlist_name: string;
+  is_liked_mirror: boolean;
+  sync_enabled: boolean;
+  total_pairs: number;
+  matched_count: number;
+  unmatched_count: number;
+  pairs: SideBySideTrackPair[];
+}
+
+export interface SyncLogItem {
+  id?: number;
+  level: 'INFO' | 'WARN' | 'ERROR' | 'SUCCESS';
+  action: string;
+  platform?: string | null;
+  track_name?: string | null;
+  message: string;
+  created_at?: string;
+  time?: string;
+}
+
+export interface AudioPlaybackState {
+  source: 'spotify' | 'ytmusic' | null;
+  trackId: string | null;
+  title: string;
+  artist: string;
+  imageUrl?: string | null;
+  isPlaying: boolean;
+  duration_str?: string;
+  audioUrl?: string | null; // Preview MP3 para Spotify
+  videoId?: string | null;  // YouTube Video ID para embed
+}
