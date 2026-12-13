@@ -105,6 +105,8 @@ export interface AudioPlaybackState {
   duration_str?: string;
   audioUrl?: string | null; // Preview MP3 para Spotify
   videoId?: string | null;  // YouTube Video ID para embed
+  externalUrl?: string | null;
+  pair?: SideBySideTrackPair | null;
 }
 
 export interface SyncStepResponse {

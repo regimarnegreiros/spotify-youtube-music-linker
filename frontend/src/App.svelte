@@ -55,7 +55,9 @@
     isPlaying: false,
     duration_str: '',
     audioUrl: null,
-    videoId: null
+    videoId: null,
+    externalUrl: null,
+    pair: null
   });
 
   let logPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -384,43 +386,55 @@
     }
   }
 
-  function handlePlayTrack(source: 'spotify' | 'ytmusic', track: TrackItem) {
-    if (audioState.isPlaying && audioState.source === source && audioState.trackId === track.id) {
-      audioState.isPlaying = false;
+  function handlePlayTrack(
+    source: 'spotify' | 'ytmusic',
+    track: TrackItem,
+    pair?: SideBySideTrackPair | null
+  ) {
+    if (audioState.source === source && audioState.trackId === track.id) {
+      if (source === 'spotify' && !track.preview_url) {
+        handleCloseAudio();
+      } else {
+        audioState.isPlaying = !audioState.isPlaying;
+      }
       return;
     }
 
-    if (source === 'spotify') {
-      if (!track.preview_url) {
-        if (track.external_url) {
-          window.open(track.external_url, '_blank');
-          return;
-        }
-      }
-      audioState = {
-        source: 'spotify',
-        trackId: track.id,
-        title: track.title,
-        artist: track.artist,
-        imageUrl: track.image_url,
-        isPlaying: true,
-        duration_str: track.duration_str,
-        audioUrl: track.preview_url,
-        videoId: null
-      };
-    } else {
-      audioState = {
-        source: 'ytmusic',
-        trackId: track.id,
-        title: track.title,
-        artist: track.artist,
-        imageUrl: track.image_url,
-        isPlaying: true,
-        duration_str: track.duration_str,
-        audioUrl: null,
-        videoId: track.id
-      };
+    const matchingPair =
+      pair ??
+      (audioState.pair &&
+      (audioState.pair.spotify_track?.id === track.id ||
+        audioState.pair.ytmusic_track?.id === track.id)
+        ? audioState.pair
+        : null);
+
+    audioState = {
+      source,
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      imageUrl: track.image_url,
+      isPlaying: true,
+      duration_str: track.duration_str,
+      audioUrl: source === 'spotify' ? track.preview_url || null : null,
+      videoId: source === 'ytmusic' ? track.id : null,
+      externalUrl: track.external_url || null,
+      pair: matchingPair
+    };
+  }
+
+  function handleSwitchAudioSource(targetSource: 'spotify' | 'ytmusic') {
+    const targetTrack =
+      targetSource === 'spotify'
+        ? audioState.pair?.spotify_track
+        : audioState.pair?.ytmusic_track;
+    if (targetTrack) {
+      handlePlayTrack(targetSource, targetTrack, audioState.pair);
     }
+  }
+
+  function handleSetAudioPlaying(playing: boolean) {
+    audioState.isPlaying = playing;
   }
 
   function handleToggleAudioPlayback() {
@@ -428,8 +442,19 @@
   }
 
   function handleCloseAudio() {
-    audioState.isPlaying = false;
-    audioState.trackId = null;
+    audioState = {
+      source: null,
+      trackId: null,
+      title: '',
+      artist: '',
+      imageUrl: null,
+      isPlaying: false,
+      duration_str: '',
+      audioUrl: null,
+      videoId: null,
+      externalUrl: null,
+      pair: null
+    };
   }
 
   async function handleOpenLogs() {
@@ -483,7 +508,7 @@
       onLogout={handleLogout}
     />
 
-    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-28">
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-36">
       {#if syncProgress}
         <div class="mb-6 p-4 rounded-2xl bg-zinc-900 border border-emerald-500/30 shadow-lg space-y-2.5">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -554,6 +579,8 @@
       {audioState}
       onTogglePlay={handleToggleAudioPlayback}
       onClose={handleCloseAudio}
+      onSwitchSource={handleSwitchAudioSource}
+      onPlayingStateChange={handleSetAudioPlaying}
     />
 
     <!-- Modais -->
