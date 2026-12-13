@@ -91,11 +91,24 @@ Para mudanças grandes ou arquiteturais, seguir sempre uma destas estratégias:
 
 ---
 
-## 6. Checklist Obrigatório Antes de Abrir ou Mergear um PR
+## 6. Verificação Visual Obrigatória para Alterações de Interface (UI)
+
+Toda alteração em `frontend/` (layout, componentes Svelte, estilos, modais, players ou fluxos visuais) exige validação visual antes de concluir a tarefa ou mergear o PR:
+
+1. **Inspeção Real no Navegador**: verificar a interface em navegador real — localmente ou na **Preview URL da Vercel** gerada no PR (incluindo inspeção via capturas de tela quando executada por agente de IA).
+2. **Validação Responsiva**: conferir pelo menos duas larguras de tela (**desktop**, ex.: `1280×800`+, e **mobile/estreito**, ex.: `390×844` / `768px`), garantindo alinhamento, altura uniforme de botões/menus e ausência de cortes ou *overflow* horizontal indesejado.
+3. **Interações, Estados e Console**: testar na prática os controles alterados (cliques, modais, *iframes*/players, estados de carregamento, vazio e erro) e confirmar ausência de erros no console do navegador ou bloqueios de **Content-Security-Policy (CSP)**.
+4. **Acabamento Visual e Textual**: conferir proporções adequadas de *embeds*/players, ausência de sobreposição com barras fixas, ícones coerentes com a ação e inexistência de textos ou símbolos crus mal renderizados.
+5. **Registro no PR**: descrever brevemente na seção *Notas de Preview / Deploy* do PR o que foi verificado visualmente.
+
+---
+
+## 7. Checklist Obrigatório Antes de Abrir ou Mergear um PR
 
 - [ ] Código e documentação sem segredos, tokens ou arquivos `.env`.
 - [ ] Testes do backend passando (`PYTHONPATH=. pytest backend/tests -v`).
 - [ ] Build de produção do frontend passando (`cd frontend && npm ci && npm run build`).
+- [ ] Se alterou a interface (`frontend/`): verificação visual realizada no navegador (desktop e mobile), interações testadas e console livre de erros/bloqueios de CSP.
 - [ ] Alterações de schema/Postgres acompanhadas de migração em `supabase/migrations/`, RLS habilitado e verificação de advisors.
 - [ ] Isolamento por `user_id` verificado em novos endpoints ou consultas.
 - [ ] Checks do GitHub Actions (`backend-tests` e `frontend-build`) verdes no PR.
