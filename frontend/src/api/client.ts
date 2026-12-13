@@ -1,90 +1,162 @@
 import type {
-  PlatformStatus,
+  AdminOverviewResponse,
   LinkedPlaylist,
+  PlatformStatus,
   SideBySideComparisonResponse,
   SyncLogItem,
-  TrackItem
+  TrackItem,
+  UserSummary
 } from '../types';
 
 const API_BASE = '/api';
 
+export class ApiError extends Error {
+  status: number;
+  detail?: string;
+
+  constructor(message: string, status: number, detail?: string) {
+    super(message);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}, fallbackMsg = 'Erro na requisição'): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: 'include'
+  });
+
+  if (!res.ok) {
+    let detail: string | undefined;
+    try {
+      const data = await res.json();
+      detail = data?.detail;
+    } catch {
+      // Ignora corpo não JSON
+    }
+    throw new ApiError(detail || fallbackMsg, res.status, detail);
+  }
+
+  return res.json() as Promise<T>;
+}
+
 export const api = {
-  // Auth
+  // Auth & Sessão
   async getStatus(): Promise<PlatformStatus> {
-    const res = await fetch(`${API_BASE}/auth/status`);
-    if (!res.ok) throw new Error('Falha ao obter status das plataformas');
-    return res.json();
+    return apiFetch<PlatformStatus>('/auth/status', {}, 'Falha ao obter status das plataformas');
   },
 
   async getSpotifyLoginUrl(): Promise<string> {
-    const res = await fetch(`${API_BASE}/auth/spotify/login`);
-    const data = await res.json();
+    const data = await apiFetch<{ auth_url: string }>('/auth/spotify/login', {}, 'Falha ao iniciar login Spotify');
     return data.auth_url;
   },
 
+  async logout(): Promise<{ status: string }> {
+    return apiFetch<{ status: string }>('/auth/logout', { method: 'POST' }, 'Falha ao encerrar sessão');
+  },
+
+  async updatePreferences(autoSyncEnabled: boolean): Promise<UserSummary> {
+    return apiFetch<UserSummary>(
+      '/auth/preferences',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_sync_enabled: autoSyncEnabled })
+      },
+      'Falha ao atualizar preferências'
+    );
+  },
+
+  // Admin (/admin)
+  async getAdminOverview(): Promise<AdminOverviewResponse> {
+    return apiFetch<AdminOverviewResponse>('/admin/overview', {}, 'Falha ao carregar painel administrativo');
+  },
+
+  async updateAdminSettings(requireApproval: boolean): Promise<{ status: string; require_approval: boolean }> {
+    return apiFetch<{ status: string; require_approval: boolean }>(
+      '/admin/settings',
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ require_approval: requireApproval })
+      },
+      'Falha ao atualizar modo de acesso'
+    );
+  },
+
+  async updateAdminUserStatus(userId: number, status: 'approved' | 'revoked'): Promise<{ status: string }> {
+    return apiFetch<{ status: string }>(
+      `/admin/users/${userId}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      },
+      'Falha ao atualizar status do usuário'
+    );
+  },
+
+  // YouTube Music Auth
   async startYTMDeviceFlow() {
-    const res = await fetch(`${API_BASE}/auth/ytmusic/device-flow/start`, { method: 'POST' });
-    if (!res.ok) throw new Error('Falha ao iniciar device flow');
-    return res.json();
+    return apiFetch<any>('/auth/ytmusic/device-flow/start', { method: 'POST' }, 'Falha ao iniciar device flow');
   },
 
   async pollYTMDeviceFlow(deviceCode: string) {
-    const res = await fetch(`${API_BASE}/auth/ytmusic/device-flow/poll`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device_code: deviceCode })
-    });
-    return res.json();
+    return apiFetch<any>(
+      '/auth/ytmusic/device-flow/poll',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device_code: deviceCode })
+      },
+      'Falha ao consultar autorização do YouTube Music'
+    );
   },
 
   async saveYTMHeaders(headersRaw: string) {
-    const res = await fetch(`${API_BASE}/auth/ytmusic/headers`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ headers_raw: headersRaw })
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.detail || 'Falha ao salvar cabeçalhos');
-    }
-    return res.json();
+    return apiFetch<any>(
+      '/auth/ytmusic/headers',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ headers_raw: headersRaw })
+      },
+      'Falha ao salvar cabeçalhos'
+    );
   },
 
   // Playlists
   async getPlaylists(): Promise<LinkedPlaylist[]> {
-    const res = await fetch(`${API_BASE}/playlists`);
-    if (!res.ok) throw new Error('Falha ao obter playlists');
-    return res.json();
+    return apiFetch<LinkedPlaylist[]>('/playlists', {}, 'Falha ao obter playlists');
   },
 
   async togglePlaylist(id: number, syncEnabled: boolean): Promise<LinkedPlaylist> {
-    const res = await fetch(`${API_BASE}/playlists/${id}/toggle`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sync_enabled: syncEnabled })
-    });
-    if (!res.ok) throw new Error('Falha ao alterar status da playlist');
-    return res.json();
+    return apiFetch<LinkedPlaylist>(
+      `/playlists/${id}/toggle`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sync_enabled: syncEnabled })
+      },
+      'Falha ao alterar status da playlist'
+    );
   },
 
   async unlinkPlaylist(id: number): Promise<{ status: string; message: string }> {
-    const res = await fetch(`${API_BASE}/playlists/${id}`, {
-      method: 'DELETE'
-    });
-    if (!res.ok) throw new Error('Falha ao desvincular playlist');
-    return res.json();
+    return apiFetch<{ status: string; message: string }>(
+      `/playlists/${id}`,
+      { method: 'DELETE' },
+      'Falha ao desvincular playlist'
+    );
   },
 
   async getPlaylistComparison(id: number): Promise<SideBySideComparisonResponse> {
-    const res = await fetch(`${API_BASE}/playlists/${id}/compare`);
-    if (!res.ok) throw new Error('Falha ao carregar comparador');
-    return res.json();
+    return apiFetch<SideBySideComparisonResponse>(`/playlists/${id}/compare`, {}, 'Falha ao carregar comparador');
   },
 
   async discoverPlaylists() {
-    const res = await fetch(`${API_BASE}/playlists/discover`, { method: 'POST' });
-    if (!res.ok) throw new Error('Falha ao descobrir playlists');
-    return res.json();
+    return apiFetch<any>('/playlists/discover', { method: 'POST' }, 'Falha ao descobrir playlists');
   },
 
   async linkPlaylistPair(payload: {
@@ -94,21 +166,21 @@ export const api = {
     create_on_ytm?: boolean;
     create_on_sp?: boolean;
   }): Promise<LinkedPlaylist> {
-    const res = await fetch(`${API_BASE}/playlists/link-pair`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) throw new Error('Falha ao vincular par de playlists');
-    return res.json();
+    return apiFetch<LinkedPlaylist>(
+      '/playlists/link-pair',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      },
+      'Falha ao vincular par de playlists'
+    );
   },
 
   // Tracks & Search
   async searchTracks(query: string, targetPlatform: 'ytmusic' | 'spotify'): Promise<TrackItem[]> {
     const params = new URLSearchParams({ query, target_platform: targetPlatform, limit: '10' });
-    const res = await fetch(`${API_BASE}/tracks/search?${params.toString()}`);
-    if (!res.ok) throw new Error('Falha na busca de faixas');
-    const data = await res.json();
+    const data = await apiFetch<{ items?: TrackItem[] }>(`/tracks/search?${params.toString()}`, {}, 'Falha na busca de faixas');
     return data.items || [];
   },
 
@@ -121,31 +193,27 @@ export const api = {
     ytmusic_title?: string;
     ytmusic_artist?: string;
   }) {
-    const res = await fetch(`${API_BASE}/tracks/manual-link`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    if (!res.ok) throw new Error('Falha ao vincular faixa manualmente');
-    return res.json();
+    return apiFetch<any>(
+      '/tracks/manual-link',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      },
+      'Falha ao vincular faixa manualmente'
+    );
   },
 
   // Sync
   async syncAll(): Promise<{ status: string; results: any[] }> {
-    const res = await fetch(`${API_BASE}/sync/all`, { method: 'POST' });
-    if (!res.ok) throw new Error('Falha ao iniciar sincronização geral');
-    return res.json();
+    return apiFetch<{ status: string; results: any[] }>('/sync/all', { method: 'POST' }, 'Falha ao iniciar sincronização geral');
   },
 
   async syncPlaylist(id: number): Promise<{ status: string; result: any }> {
-    const res = await fetch(`${API_BASE}/sync/playlist/${id}`, { method: 'POST' });
-    if (!res.ok) throw new Error('Falha ao sincronizar playlist');
-    return res.json();
+    return apiFetch<{ status: string; result: any }>(`/sync/playlist/${id}`, { method: 'POST' }, 'Falha ao sincronizar playlist');
   },
 
   async getLogs(limit: number = 50): Promise<SyncLogItem[]> {
-    const res = await fetch(`${API_BASE}/sync/logs?limit=${limit}`);
-    if (!res.ok) throw new Error('Falha ao carregar logs');
-    return res.json();
+    return apiFetch<SyncLogItem[]>(`/sync/logs?limit=${limit}`, {}, 'Falha ao carregar logs');
   }
 };

@@ -1,6 +1,7 @@
 from typing import List, Optional
 from datetime import datetime
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
+
 
 class LinkedPlaylistResponse(BaseModel):
     id: int
@@ -15,11 +16,12 @@ class LinkedPlaylistResponse(BaseModel):
     ytmusic_track_count: int
     last_synced_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
 
 class LinkedPlaylistToggleRequest(BaseModel):
     sync_enabled: bool
+
 
 class TrackItem(BaseModel):
     id: str
@@ -32,6 +34,7 @@ class TrackItem(BaseModel):
     image_url: Optional[str] = None
     external_url: Optional[str] = None
 
+
 class SideBySideTrackPair(BaseModel):
     pair_id: str
     spotify_track: Optional[TrackItem] = None
@@ -39,6 +42,7 @@ class SideBySideTrackPair(BaseModel):
     status: str  # 'EXACT_MATCH', 'MANUAL_LINK', 'UNMATCHED_SPOTIFY', 'UNMATCHED_YTM'
     duration_diff_sec: Optional[float] = None
     is_playing: bool = False
+
 
 class SideBySideComparisonResponse(BaseModel):
     playlist_id: int
