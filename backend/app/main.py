@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import settings
-from backend.app.routers import admin, auth, playlists, sync, tracks
+from backend.app.routers import admin, auth, cron, playlists, sync, tracks
 
 app = FastAPI(
     title="Spotify & YouTube Music Linker",
@@ -26,6 +26,7 @@ app.add_middleware(
 # Registro das rotas da API
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(cron.router)
 app.include_router(playlists.router)
 app.include_router(tracks.router)
 app.include_router(sync.router)

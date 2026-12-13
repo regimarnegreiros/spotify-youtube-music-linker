@@ -8,13 +8,11 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/app/data
       - ./backend:/app/backend
       - ./frontend/dist:/app/frontend/dist
     env_file:
       - path: .env
-        required: false
+        required: true
     environment:
       - HOST=0.0.0.0
       - PORT=8000
-      - DATA_DIR=/app/data

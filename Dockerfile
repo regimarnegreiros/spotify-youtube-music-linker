@@ -5,8 +5,8 @@ FROM node:24-alpine AS frontend-builder
 
 WORKDIR /app/frontend
 
-COPY frontend/package.json ./
-RUN npm install
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
 
 COPY frontend/ ./
 RUN npm run build
@@ -34,12 +34,8 @@ COPY backend/ ./backend/
 # Copiar frontend compilado do Estágio 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# Criar pasta de dados persistentes
-RUN mkdir -p /app/data
-
 ENV HOST=0.0.0.0
 ENV PORT=8000
-ENV DATA_DIR=/app/data
 
 EXPOSE 8000
 

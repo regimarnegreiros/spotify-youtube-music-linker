@@ -4,6 +4,7 @@ import type {
   PlatformStatus,
   SideBySideComparisonResponse,
   SyncLogItem,
+  SyncStepResponse,
   TrackItem,
   UserSummary
 } from '../types';
@@ -213,7 +214,33 @@ export const api = {
     return apiFetch<{ status: string; result: any }>(`/sync/playlist/${id}`, { method: 'POST' }, 'Falha ao sincronizar playlist');
   },
 
-  async getLogs(limit: number = 50): Promise<SyncLogItem[]> {
-    return apiFetch<SyncLogItem[]>(`/sync/logs?limit=${limit}`, {}, 'Falha ao carregar logs');
+  async syncPlaylistStep(
+    id: number,
+    payload: {
+      batch_size?: number;
+      skip_sp_ids?: string[];
+      skip_ytm_ids?: string[];
+      processed?: number;
+      total?: number | null;
+      force?: boolean;
+    }
+  ): Promise<SyncStepResponse> {
+    return apiFetch<SyncStepResponse>(
+      `/sync/playlist/${id}/step`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      },
+      'Falha ao sincronizar lote da playlist'
+    );
+  },
+
+  async getLogs(limit: number = 50, sinceId?: number): Promise<SyncLogItem[]> {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (sinceId !== undefined && sinceId > 0) {
+      params.set('since_id', String(sinceId));
+    }
+    return apiFetch<SyncLogItem[]>(`/sync/logs?${params.toString()}`, {}, 'Falha ao carregar logs');
   }
 };

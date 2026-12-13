@@ -106,3 +106,30 @@ export interface AudioPlaybackState {
   audioUrl?: string | null; // Preview MP3 para Spotify
   videoId?: string | null;  // YouTube Video ID para embed
 }
+
+export interface SyncStepResponse {
+  status: string;
+  done: boolean;
+  playlist_id?: number;
+  name?: string;
+  processed?: number;
+  total?: number;
+  added_sp?: number;
+  added_ytm?: number;
+  unmatched?: number;
+  spotify_count?: number;
+  ytmusic_count?: number;
+  skip_sp_ids?: string[];
+  skip_ytm_ids?: string[];
+  reason?: string;
+}
+
+export interface SyncProgressState {
+  playlistName: string;
+  processed: number;
+  total: number;
+  addedSp: number;
+  addedYtm: number;
+  playlistIndex: number;
+  playlistCount: number;
+}
