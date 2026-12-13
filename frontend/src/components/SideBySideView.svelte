@@ -13,7 +13,7 @@
     comparison: SideBySideComparisonResponse | null;
     audioState: AudioPlaybackState;
     onBack: () => void;
-    onPlayTrack: (source: 'spotify' | 'ytmusic', track: TrackItem) => void;
+    onPlayTrack: (source: 'spotify' | 'ytmusic', track: TrackItem, pair?: SideBySideTrackPair) => void;
     onOpenManualSearch: (pair: SideBySideTrackPair, targetPlatform: 'ytmusic' | 'spotify') => void;
     onSyncCurrent: () => void;
   }
@@ -56,8 +56,19 @@
     });
   });
 
+  function isTrackLoaded(source: 'spotify' | 'ytmusic', trackId: string) {
+    return audioState.source === source && audioState.trackId === trackId;
+  }
+
   function isCurrentlyPlaying(source: 'spotify' | 'ytmusic', trackId: string) {
-    return audioState.isPlaying && audioState.source === source && audioState.trackId === trackId;
+    return audioState.isPlaying && isTrackLoaded(source, trackId);
+  }
+
+  function isRowActive(pair: SideBySideTrackPair) {
+    return Boolean(
+      (pair.spotify_track && isTrackLoaded('spotify', pair.spotify_track.id)) ||
+        (pair.ytmusic_track && isTrackLoaded('ytmusic', pair.ytmusic_track.id))
+    );
   }
 </script>
 
@@ -149,7 +160,7 @@
       </div>
 
       <div class="col-span-2 text-center text-zinc-300">
-        <span>Status & $\Delta t$</span>
+        <span>Status &amp; &Delta;t</span>
       </div>
 
       <div class="col-span-5 flex items-center justify-end gap-2 text-red-400">
@@ -170,13 +181,13 @@
         </div>
       {:else}
         {#each filteredPairs as pair (pair.pair_id)}
-        <div class="grid grid-cols-12 items-center py-3.5 px-4 hover:bg-zinc-800/30 transition">
+        <div class="grid grid-cols-12 items-center py-3.5 px-4 transition {isRowActive(pair) ? 'bg-zinc-800/45 ring-1 ring-inset ring-zinc-700/70' : 'hover:bg-zinc-800/30'}">
           <!-- Coluna 1: Spotify -->
           <div class="col-span-5 pr-3">
             {#if pair.spotify_track}
               <div class="flex items-center gap-3">
                 <!-- Capa e Botão de Play -->
-                <div class="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 group/cover bg-zinc-800">
+                <div class="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 group/cover bg-zinc-800 {isTrackLoaded('spotify', pair.spotify_track.id) ? 'ring-2 ring-emerald-500' : ''}">
                   <img
                     src={pair.spotify_track.image_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=100&q=80'}
                     alt={pair.spotify_track.title}
@@ -184,9 +195,10 @@
                   />
                   <!-- Botão Play Overlay -->
                   <button
-                    onclick={() => onPlayTrack('spotify', pair.spotify_track!)}
-                    class="absolute inset-0 bg-black/50 backdrop-blur-[1px] flex items-center justify-center opacity-0 group-hover/cover:opacity-100 transition {isCurrentlyPlaying('spotify', pair.spotify_track.id) ? '!opacity-100 !bg-emerald-600/80 text-white' : 'text-white'}"
-                    title="Ouvir prévia no Spotify"
+                    type="button"
+                    onclick={() => onPlayTrack('spotify', pair.spotify_track!, pair)}
+                    class="absolute inset-0 bg-black/55 backdrop-blur-[1px] flex items-center justify-center opacity-0 group-hover/cover:opacity-100 transition cursor-pointer {isTrackLoaded('spotify', pair.spotify_track.id) ? '!opacity-100 !bg-emerald-600/85 text-white' : 'text-white'}"
+                    title={pair.spotify_track.preview_url ? 'Ouvir prévia no Spotify' : 'Ouvir no player Spotify'}
                   >
                     {#if isCurrentlyPlaying('spotify', pair.spotify_track.id)}
                       <Pause class="w-5 h-5 fill-current" />
@@ -266,7 +278,7 @@
             {#if pair.ytmusic_track}
               <div class="flex items-center justify-between gap-3 flex-row-reverse text-right">
                 <!-- Capa e Botão Play -->
-                <div class="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 group/cover bg-zinc-800">
+                <div class="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 group/cover bg-zinc-800 {isTrackLoaded('ytmusic', pair.ytmusic_track.id) ? 'ring-2 ring-red-500' : ''}">
                   <img
                     src={pair.ytmusic_track.image_url || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=100&q=80'}
                     alt={pair.ytmusic_track.title}
@@ -274,8 +286,9 @@
                   />
                   <!-- Botão Play Overlay -->
                   <button
-                    onclick={() => onPlayTrack('ytmusic', pair.ytmusic_track!)}
-                    class="absolute inset-0 bg-black/50 backdrop-blur-[1px] flex items-center justify-center opacity-0 group-hover/cover:opacity-100 transition {isCurrentlyPlaying('ytmusic', pair.ytmusic_track.id) ? '!opacity-100 !bg-red-600/80 text-white' : 'text-white'}"
+                    type="button"
+                    onclick={() => onPlayTrack('ytmusic', pair.ytmusic_track!, pair)}
+                    class="absolute inset-0 bg-black/55 backdrop-blur-[1px] flex items-center justify-center opacity-0 group-hover/cover:opacity-100 transition cursor-pointer {isTrackLoaded('ytmusic', pair.ytmusic_track.id) ? '!opacity-100 !bg-red-600/85 text-white' : 'text-white'}"
                     title="Ouvir áudio no YouTube Music"
                   >
                     {#if isCurrentlyPlaying('ytmusic', pair.ytmusic_track.id)}
