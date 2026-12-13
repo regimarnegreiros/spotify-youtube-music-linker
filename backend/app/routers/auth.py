@@ -33,8 +33,9 @@ async def get_status(db: AsyncSession = Depends(get_db)):
             sp_connected = False
 
     # Status YouTube Music
-    ytm_connected = await ytmusic_service.is_authenticated()
-    ytm_user = "Conectado" if ytm_connected else None
+    ytm_status = await ytmusic_service.verify_auth()
+    ytm_connected = bool(ytm_status.get("authenticated"))
+    ytm_user = ytm_status.get("user") if ytm_connected else None
 
     return PlatformStatusResponse(
         spotify_connected=sp_connected,

@@ -1,4 +1,4 @@
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Body
 from sqlalchemy import delete
 from sqlalchemy.future import select
@@ -53,21 +53,25 @@ async def list_linked_playlists(db: AsyncSession = Depends(get_db)):
             valid_playlists.append(lp)
             continue
 
-        sp_exists = True
-        ytm_exists = True
+        sp_exists: Optional[bool] = None
+        ytm_exists: Optional[bool] = None
 
-        # Checagem Spotify
+        # Checagem Spotify (tri-estado: True=existe, False=excluída, None=indeterminado)
         if sp_ids is not None:
-            if lp.spotify_id not in sp_ids:
+            if lp.spotify_id in sp_ids:
+                sp_exists = True
+            else:
                 sp_exists = await spotify_service.playlist_exists(lp.spotify_id)
 
-        # Checagem YouTube Music
+        # Checagem YouTube Music (tri-estado: True=existe, False=excluída, None=indeterminado)
         if ytm_ids is not None:
-            if lp.ytmusic_id not in ytm_ids:
+            if lp.ytmusic_id in ytm_ids:
+                ytm_exists = True
+            else:
                 ytm_exists = await ytmusic_service.playlist_exists(lp.ytmusic_id)
 
-        # 1. Removida em AMBAS as plataformas -> TIRA DO SITE!
-        if not sp_exists and not ytm_exists:
+        # 1. Removida em AMBAS as plataformas (confirmado) -> TIRA DO SITE!
+        if sp_exists is False and ytm_exists is False:
             to_delete_ids.append(lp.id)
             print(f"Playlist '{lp.name}' (ID {lp.id}) foi excluída em AMBAS as plataformas. Tirando do site...")
             await sync_engine.log_action(
@@ -75,10 +79,10 @@ async def list_linked_playlists(db: AsyncSession = Depends(get_db)):
                 f"Playlist '{lp.name}' foi removida do site pois foi excluída no Spotify e no YouTube Music.",
                 level="INFO"
             )
-        # 2. Excluída em APENAS UMA das plataformas -> SIMPLESMENTE DESVINCULA!
-        elif not sp_exists or not ytm_exists:
-            missing = "Spotify" if not sp_exists else "YouTube Music"
-            surviving = "YouTube Music" if not sp_exists else "Spotify"
+        # 2. Excluída em APENAS UMA das plataformas (confirmado) -> SIMPLESMENTE DESVINCULA!
+        elif sp_exists is False or ytm_exists is False:
+            missing = "Spotify" if sp_exists is False else "YouTube Music"
+            surviving = "YouTube Music" if sp_exists is False else "Spotify"
             if not lp.is_unlinked:
                 lp.is_unlinked = True
                 lp.sync_enabled = False
@@ -91,12 +95,16 @@ async def list_linked_playlists(db: AsyncSession = Depends(get_db)):
                     level="WARN", playlist_id=lp.id
                 )
             valid_playlists.append(lp)
-        else:
+        elif sp_exists is True and ytm_exists is True:
             # Ambas existem! Se estava marcada como desvinculada, restaura vínculo
             if lp.is_unlinked:
                 lp.is_unlinked = False
                 lp.unlinked_reason = None
+                lp.sync_enabled = True
                 updated_in_db = True
+            valid_playlists.append(lp)
+        else:
+            # Pelo menos uma plataforma está indisponível/desconectada (None): manter intacta
             valid_playlists.append(lp)
 
     if to_delete_ids:
@@ -228,11 +236,29 @@ async def link_playlist_pair(
 
     if create_on_ytm and sp_id:
         # Criar playlist no YouTube Music
-        ytm_id = await ytmusic_service.create_playlist(name, "Criada automaticamente para vincular ao Spotify")
+        try:
+            ytm_id = await ytmusic_service.create_playlist(name, "Criada automaticamente para vincular ao Spotify")
+        except Exception as e:
+            err_lower = str(e).lower()
+            if isinstance(e, PermissionError) or any(k in err_lower for k in ("401", "unauthorized", "must be signed in")):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Sessão do YouTube Music expirada. Reconecte o YouTube Music para continuar."
+                )
+            raise HTTPException(status_code=502, detail=f"Falha ao criar playlist no YouTube Music: {str(e)}")
 
     if create_on_sp and ytm_id:
         # Criar playlist no Spotify
-        sp_id = await spotify_service.create_playlist(name, "Criada automaticamente para vincular ao YouTube Music")
+        try:
+            sp_id = await spotify_service.create_playlist(name, "Criada automaticamente para vincular ao YouTube Music")
+        except Exception as e:
+            err_lower = str(e).lower()
+            if any(k in err_lower for k in ("401", "unauthorized")):
+                raise HTTPException(
+                    status_code=401,
+                    detail="Sessão do Spotify expirada. Reconecte o Spotify para continuar."
+                )
+            raise HTTPException(status_code=502, detail=f"Falha ao criar playlist no Spotify: {str(e)}")
 
     if not sp_id or not ytm_id:
         raise HTTPException(status_code=400, detail="Identificadores de Spotify e YouTube Music são obrigatórios.")

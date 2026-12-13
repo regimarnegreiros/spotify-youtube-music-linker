@@ -9,6 +9,7 @@
   import ManualSearchModal from './components/ManualSearchModal.svelte';
   import SyncLogsModal from './components/SyncLogsModal.svelte';
   import DiscoverModal from './components/DiscoverModal.svelte';
+  import LoadingScreen from './components/LoadingScreen.svelte';
   import type {
     PlatformStatus,
     LinkedPlaylist,
@@ -25,6 +26,8 @@
   let selectedPlaylist = $state<LinkedPlaylist | null>(null);
   let comparisonData = $state<SideBySideComparisonResponse | null>(null);
   let isSyncing = $state(false);
+  let isInitialLoading = $state(true);
+  let initialLoadError = $state<string | null>(null);
 
   // Modais
   let showLogsModal = $state(false);
@@ -49,7 +52,7 @@
   let eventSource: EventSource | null = null;
 
   onMount(() => {
-    loadData();
+    loadData(true);
     setupEventSource();
   });
 
@@ -57,13 +60,25 @@
     if (eventSource) eventSource.close();
   });
 
-  async function loadData() {
+  async function loadData(isInitial = false) {
+    if (isInitial) {
+      isInitialLoading = true;
+      initialLoadError = null;
+    }
     try {
       const [s, p] = await Promise.all([api.getStatus(), api.getPlaylists()]);
       status = s;
       playlists = p;
-    } catch (e) {
+      initialLoadError = null;
+    } catch (e: any) {
       console.error('Erro ao carregar dados iniciais', e);
+      if (isInitial || status === null) {
+        initialLoadError = e?.message || 'Não foi possível conectar ao servidor.';
+      }
+    } finally {
+      if (isInitial) {
+        isInitialLoading = false;
+      }
     }
   }
 
@@ -241,77 +256,81 @@
   }
 </script>
 
-<div class="min-h-screen bg-zinc-950 flex flex-col text-zinc-100">
-  <Navbar
-    {status}
-    {isSyncing}
-    onSyncAll={handleSyncAll}
-    onOpenLogs={handleOpenLogs}
-    onOpenDiscover={() => { showDiscoverModal = true; }}
-  />
+{#if isInitialLoading || (initialLoadError && status === null)}
+  <LoadingScreen error={initialLoadError} onRetry={() => loadData(true)} />
+{:else}
+  <div class="min-h-screen bg-zinc-950 flex flex-col text-zinc-100">
+    <Navbar
+      {status}
+      {isSyncing}
+      onSyncAll={handleSyncAll}
+      onOpenLogs={handleOpenLogs}
+      onOpenDiscover={() => { showDiscoverModal = true; }}
+    />
 
-  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-28">
-    {#if !selectedPlaylist}
-      <!-- Visão 1: Painel Geral com Conexões e Playlists -->
-      <ConnectionCards {status} onStatusChange={loadData} />
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-28">
+      {#if !selectedPlaylist}
+        <!-- Visão 1: Painel Geral com Conexões e Playlists -->
+        <ConnectionCards {status} onStatusChange={() => loadData()} />
 
-      <PlaylistList
-        {playlists}
-        onToggle={handleTogglePlaylist}
-        onSyncIndividual={handleSyncIndividual}
-        onSelectPlaylist={handleSelectPlaylist}
-        onUnlink={handleUnlinkPlaylist}
-        onRelink={handleRelinkPlaylist}
-      />
-    {:else}
-      <!-- Visão 2: Comparador Lado a Lado -->
-      <SideBySideView
-        playlist={selectedPlaylist}
-        comparison={comparisonData}
-        {audioState}
-        onBack={() => { selectedPlaylist = null; comparisonData = null; }}
-        onPlayTrack={handlePlayTrack}
-        onOpenManualSearch={(pair, target) => {
-          manualSearchPair = pair;
-          manualSearchTarget = target;
+        <PlaylistList
+          {playlists}
+          onToggle={handleTogglePlaylist}
+          onSyncIndividual={handleSyncIndividual}
+          onSelectPlaylist={handleSelectPlaylist}
+          onUnlink={handleUnlinkPlaylist}
+          onRelink={handleRelinkPlaylist}
+        />
+      {:else}
+        <!-- Visão 2: Comparador Lado a Lado -->
+        <SideBySideView
+          playlist={selectedPlaylist}
+          comparison={comparisonData}
+          {audioState}
+          onBack={() => { selectedPlaylist = null; comparisonData = null; }}
+          onPlayTrack={handlePlayTrack}
+          onOpenManualSearch={(pair, target) => {
+            manualSearchPair = pair;
+            manualSearchTarget = target;
+          }}
+          onSyncCurrent={() => handleSyncIndividual(selectedPlaylist!.id)}
+        />
+      {/if}
+    </main>
+
+    <!-- Player de Áudio Flutuante Coordenado -->
+    <DualAudioPlayer
+      {audioState}
+      onTogglePlay={handleToggleAudioPlayback}
+      onClose={handleCloseAudio}
+    />
+
+    <!-- Modais -->
+    {#if manualSearchPair && selectedPlaylist}
+      <ManualSearchModal
+        pair={manualSearchPair}
+        targetPlatform={manualSearchTarget}
+        playlistId={selectedPlaylist.id}
+        onClose={() => { manualSearchPair = null; }}
+        onLinkedSuccess={() => {
+          if (selectedPlaylist) handleSelectPlaylist(selectedPlaylist);
         }}
-        onSyncCurrent={() => handleSyncIndividual(selectedPlaylist!.id)}
       />
     {/if}
-  </main>
 
-  <!-- Player de Áudio Flutuante Coordenado -->
-  <DualAudioPlayer
-    {audioState}
-    onTogglePlay={handleToggleAudioPlayback}
-    onClose={handleCloseAudio}
-  />
+    {#if showLogsModal}
+      <SyncLogsModal
+        logs={logsList}
+        onClose={() => { showLogsModal = false; }}
+        onRefresh={handleOpenLogs}
+      />
+    {/if}
 
-  <!-- Modais -->
-  {#if manualSearchPair && selectedPlaylist}
-    <ManualSearchModal
-      pair={manualSearchPair}
-      targetPlatform={manualSearchTarget}
-      playlistId={selectedPlaylist.id}
-      onClose={() => { manualSearchPair = null; }}
-      onLinkedSuccess={() => {
-        if (selectedPlaylist) handleSelectPlaylist(selectedPlaylist);
-      }}
-    />
-  {/if}
-
-  {#if showLogsModal}
-    <SyncLogsModal
-      logs={logsList}
-      onClose={() => { showLogsModal = false; }}
-      onRefresh={handleOpenLogs}
-    />
-  {/if}
-
-  {#if showDiscoverModal}
-    <DiscoverModal
-      onClose={() => { showDiscoverModal = false; }}
-      onLinkedSuccess={loadData}
-    />
-  {/if}
-</div>
+    {#if showDiscoverModal}
+      <DiscoverModal
+        onClose={() => { showDiscoverModal = false; }}
+        onLinkedSuccess={() => loadData()}
+      />
+    {/if}
+  </div>
+{/if}
