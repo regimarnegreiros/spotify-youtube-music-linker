@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { RefreshCw, Radio, FileText, Compass } from 'lucide-svelte';
+  import { RefreshCw, Radio, FileText, Compass, CalendarClock, Shield, LogOut } from 'lucide-svelte';
   import type { PlatformStatus } from '../types';
 
   interface Props {
@@ -8,9 +8,24 @@
     onSyncAll: () => void;
     onOpenLogs: () => void;
     onOpenDiscover: () => void;
+    onToggleAutoSync: () => void;
+    onOpenAdmin?: () => void;
+    onLogout: () => void;
   }
 
-  let { status, isSyncing, onSyncAll, onOpenLogs, onOpenDiscover }: Props = $props();
+  let {
+    status,
+    isSyncing,
+    onSyncAll,
+    onOpenLogs,
+    onOpenDiscover,
+    onToggleAutoSync,
+    onOpenAdmin,
+    onLogout
+  }: Props = $props();
+
+  let autoSyncEnabled = $derived(Boolean(status?.user?.auto_sync_enabled));
+  let isAdmin = $derived(status?.user?.role === 'admin');
 </script>
 
 <header class="border-b border-zinc-800 bg-zinc-900/90 backdrop-blur sticky top-0 z-30 px-4 sm:px-6 py-3 sm:py-3.5">
@@ -60,8 +75,20 @@
 
       <!-- Action Buttons -->
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- Toggle pessoal de Sync Automático Diário -->
+        <button
+          type="button"
+          onclick={onToggleAutoSync}
+          class="h-9 inline-flex items-center justify-center gap-2 px-2.5 sm:px-3 text-xs font-medium rounded-lg border transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm {autoSyncEnabled ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/20' : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:text-white hover:bg-zinc-700'}"
+          title={autoSyncEnabled ? 'Sincronização automática diária ATIVADA (clique para deixar apenas manual)' : 'Sincronização apenas manual (clique para ativar sync diário automático)'}
+        >
+          <CalendarClock class="w-4 h-4 shrink-0 {autoSyncEnabled ? 'text-emerald-400' : 'text-zinc-400'}" />
+          <span class="hidden lg:inline">{autoSyncEnabled ? 'Auto Diário: On' : 'Auto Diário: Off'}</span>
+        </button>
+
         <!-- Descobrir Playlists -->
         <button
+          type="button"
           onclick={onOpenDiscover}
           class="h-9 inline-flex items-center justify-center gap-2 px-2.5 sm:px-3 text-xs font-medium text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
           title="Descobrir e vincular playlists das duas plataformas"
@@ -72,6 +99,7 @@
 
         <!-- Logs -->
         <button
+          type="button"
           onclick={onOpenLogs}
           class="h-9 inline-flex items-center justify-center gap-2 px-2.5 sm:px-3 text-xs font-medium text-zinc-300 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
           title="Ver logs de sincronização"
@@ -82,6 +110,7 @@
 
         <!-- Sincronizar Tudo -->
         <button
+          type="button"
           onclick={onSyncAll}
           disabled={isSyncing}
           class="h-9 inline-flex items-center justify-center gap-2 px-3 sm:px-4 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg shadow-md shadow-emerald-600/20 transition cursor-pointer whitespace-nowrap shrink-0"
@@ -90,6 +119,28 @@
           <RefreshCw class="w-4 h-4 shrink-0 {isSyncing ? 'animate-spin' : ''}" />
           <span class="hidden sm:inline">{isSyncing ? 'Sincronizando...' : 'Sincronizar Tudo'}</span>
           <span class="sm:hidden">{isSyncing ? 'Sinc...' : 'Sincronizar'}</span>
+        </button>
+
+        <!-- Acesso discreto ao painel /admin (visível apenas para admin) -->
+        {#if isAdmin && onOpenAdmin}
+          <button
+            type="button"
+            onclick={onOpenAdmin}
+            class="h-9 w-9 inline-flex items-center justify-center text-amber-400 hover:text-amber-300 bg-zinc-800 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition cursor-pointer shrink-0"
+            title="Abrir Painel Administrativo (/admin)"
+          >
+            <Shield class="w-4 h-4" />
+          </button>
+        {/if}
+
+        <!-- Sair -->
+        <button
+          type="button"
+          onclick={onLogout}
+          class="h-9 w-9 inline-flex items-center justify-center text-zinc-400 hover:text-white bg-zinc-800 hover:bg-zinc-700 rounded-lg border border-zinc-700 transition cursor-pointer shrink-0"
+          title="Sair da conta"
+        >
+          <LogOut class="w-4 h-4" />
         </button>
       </div>
     </div>

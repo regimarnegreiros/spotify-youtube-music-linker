@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import { api } from './api/client';
+  import { api, ApiError } from './api/client';
   import Navbar from './components/Navbar.svelte';
   import ConnectionCards from './components/ConnectionCards.svelte';
   import PlaylistList from './components/PlaylistList.svelte';
@@ -10,6 +10,9 @@
   import SyncLogsModal from './components/SyncLogsModal.svelte';
   import DiscoverModal from './components/DiscoverModal.svelte';
   import LoadingScreen from './components/LoadingScreen.svelte';
+  import LoginScreen from './components/LoginScreen.svelte';
+  import AccessStatusScreen from './components/AccessStatusScreen.svelte';
+  import AdminPage from './components/AdminPage.svelte';
   import type {
     PlatformStatus,
     LinkedPlaylist,
@@ -19,6 +22,10 @@
     AudioPlaybackState,
     SyncLogItem
   } from './types';
+
+  // Roteamento leve (/ vs /admin)
+  let currentPath = $state(typeof window !== 'undefined' ? window.location.pathname : '/');
+  let oauthError = $state<string | null>(null);
 
   // Estados principais
   let status = $state<PlatformStatus | null>(null);
@@ -51,14 +58,58 @@
 
   let eventSource: EventSource | null = null;
 
+  function navigate(path: string) {
+    if (typeof window === 'undefined') return;
+    if (window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    currentPath = path;
+  }
+
+  function handlePopState() {
+    currentPath = window.location.pathname;
+  }
+
   onMount(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errParam = params.get('auth_error');
+    if (errParam) {
+      oauthError = errParam;
+    }
+    if (params.has('auth') || params.has('auth_error')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    window.addEventListener('popstate', handlePopState);
     loadData(true);
-    setupEventSource();
   });
 
   onDestroy(() => {
-    if (eventSource) eventSource.close();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('popstate', handlePopState);
+    }
+    closeEventSource();
   });
+
+  function closeEventSource() {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+  }
+
+  function setupEventSource() {
+    if (eventSource) return;
+    eventSource = new EventSource('/api/sync/events');
+    eventSource.addEventListener('sync_log', (e: any) => {
+      try {
+        const logData = JSON.parse(e.data);
+        logsList = [logData, ...logsList.slice(0, 99)];
+      } catch (err) {
+        console.error('Erro ao parsear evento SSE', err);
+      }
+    });
+  }
 
   async function loadData(isInitial = false) {
     if (isInitial) {
@@ -66,12 +117,38 @@
       initialLoadError = null;
     }
     try {
-      const [s, p] = await Promise.all([api.getStatus(), api.getPlaylists()]);
+      const s = await api.getStatus();
       status = s;
-      playlists = p;
       initialLoadError = null;
+
+      if (!s.authenticated || s.user?.status !== 'approved') {
+        playlists = [];
+        selectedPlaylist = null;
+        comparisonData = null;
+        closeEventSource();
+        return;
+      }
+
+      if (currentPath.startsWith('/admin') && s.user?.role !== 'admin') {
+        navigate('/');
+      }
+
+      playlists = await api.getPlaylists();
+      setupEventSource();
     } catch (e: any) {
       console.error('Erro ao carregar dados iniciais', e);
+      if (e instanceof ApiError && e.status === 401) {
+        status = {
+          authenticated: false,
+          user: null,
+          spotify_connected: false,
+          ytmusic_connected: false,
+          auto_sync_interval: 1440
+        };
+        playlists = [];
+        closeEventSource();
+        return;
+      }
       if (isInitial || status === null) {
         initialLoadError = e?.message || 'Não foi possível conectar ao servidor.';
       }
@@ -82,16 +159,35 @@
     }
   }
 
-  function setupEventSource() {
-    eventSource = new EventSource('/api/sync/events');
-    eventSource.addEventListener('sync_log', (e: any) => {
-      try {
-        const logData = JSON.parse(e.data);
-        logsList = [logData, ...logsList.slice(0, 99)];
-      } catch (err) {
-        console.error('Erro ao parsear evento SSE', err);
-      }
-    });
+  async function handleLogout() {
+    try {
+      await api.logout();
+    } catch (e) {
+      console.error('Erro ao sair', e);
+    }
+    closeEventSource();
+    selectedPlaylist = null;
+    comparisonData = null;
+    playlists = [];
+    status = {
+      authenticated: false,
+      user: null,
+      spotify_connected: false,
+      ytmusic_connected: false,
+      auto_sync_interval: 1440
+    };
+    navigate('/');
+  }
+
+  async function handleToggleAutoSync() {
+    if (!status?.user) return;
+    const nextVal = !status.user.auto_sync_enabled;
+    try {
+      const updatedUser = await api.updatePreferences(nextVal);
+      status = { ...status, user: updatedUser };
+    } catch (e: any) {
+      alert(`Erro ao atualizar preferência: ${e.message}`);
+    }
   }
 
   async function handleSyncAll() {
@@ -197,14 +293,12 @@
 
   function handlePlayTrack(source: 'spotify' | 'ytmusic', track: TrackItem) {
     if (audioState.isPlaying && audioState.source === source && audioState.trackId === track.id) {
-      // Pausar
       audioState.isPlaying = false;
       return;
     }
 
     if (source === 'spotify') {
       if (!track.preview_url) {
-        // Se a faixa do Spotify não tiver preview de 30s disponível na API, abrir link direto
         if (track.external_url) {
           window.open(track.external_url, '_blank');
           return;
@@ -258,6 +352,19 @@
 
 {#if isInitialLoading || (initialLoadError && status === null)}
   <LoadingScreen error={initialLoadError} onRetry={() => loadData(true)} />
+{:else if !status?.authenticated}
+  <LoginScreen authError={oauthError} />
+{:else if status.user && status.user.status !== 'approved'}
+  <AccessStatusScreen
+    user={status.user}
+    onRefresh={() => loadData(true)}
+    onLogout={handleLogout}
+  />
+{:else if currentPath.startsWith('/admin') && status.user?.role === 'admin'}
+  <AdminPage
+    currentUserId={status.user.id}
+    onBack={() => navigate('/')}
+  />
 {:else}
   <div class="min-h-screen bg-zinc-950 flex flex-col text-zinc-100">
     <Navbar
@@ -266,6 +373,9 @@
       onSyncAll={handleSyncAll}
       onOpenLogs={handleOpenLogs}
       onOpenDiscover={() => { showDiscoverModal = true; }}
+      onToggleAutoSync={handleToggleAutoSync}
+      onOpenAdmin={status.user?.role === 'admin' ? () => navigate('/admin') : undefined}
+      onLogout={handleLogout}
     />
 
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-28">

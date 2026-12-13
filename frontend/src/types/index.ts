@@ -1,9 +1,41 @@
+export interface UserSummary {
+  id: number;
+  spotify_user_id: string;
+  email?: string | null;
+  display_name: string;
+  avatar_url?: string | null;
+  role: 'admin' | 'member' | string;
+  status: 'approved' | 'pending' | 'revoked' | string;
+  auto_sync_enabled: boolean;
+}
+
 export interface PlatformStatus {
+  authenticated: boolean;
+  user?: UserSummary | null;
   spotify_connected: boolean;
   spotify_user?: string | null;
   ytmusic_connected: boolean;
   ytmusic_user?: string | null;
   auto_sync_interval: number;
+}
+
+export interface AdminUserItem {
+  id: number;
+  spotify_user_id: string;
+  email?: string | null;
+  display_name: string;
+  avatar_url?: string | null;
+  role: string;
+  status: string;
+  auto_sync_enabled: boolean;
+  playlist_count: number;
+  last_login_at?: string | null;
+  created_at: string;
+}
+
+export interface AdminOverviewResponse {
+  require_approval: boolean;
+  users: AdminUserItem[];
 }
 
 export interface LinkedPlaylist {
