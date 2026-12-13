@@ -71,15 +71,15 @@ class SyncEngine:
         mirror_ytm = res_ytm.scalar_one_or_none()
 
         if mirror_ytm:
-            # Verificar se a playlist de destino ainda existe no YTM
-            if not await ytmusic_service.playlist_exists(mirror_ytm.ytmusic_id):
+            # Verificar se a playlist de destino ainda existe no YTM (apenas remove se confirmadamente excluída: False)
+            if await ytmusic_service.playlist_exists(mirror_ytm.ytmusic_id) is False:
                 print(f"Playlist espelho YTM '{mirror_ytm.name}' não existe mais no YouTube Music. Recriando...")
                 await session.execute(delete(PlaylistSnapshot).where(PlaylistSnapshot.linked_playlist_id == mirror_ytm.id))
                 await session.delete(mirror_ytm)
                 await session.commit()
                 mirror_ytm = None
 
-        if not mirror_ytm:
+        if not mirror_ytm and await ytmusic_service.is_authenticated():
             try:
                 # Verificar se já existe no YTM
                 ytm_playlists = await ytmusic_service.get_user_playlists()
@@ -115,15 +115,15 @@ class SyncEngine:
         mirror_sp = res_sp.scalar_one_or_none()
 
         if mirror_sp:
-            # Verificar se a playlist de destino ainda existe no Spotify
-            if not await spotify_service.playlist_exists(mirror_sp.spotify_id):
+            # Verificar se a playlist de destino ainda existe no Spotify (apenas remove se confirmadamente excluída: False)
+            if await spotify_service.playlist_exists(mirror_sp.spotify_id) is False:
                 print(f"Playlist espelho Spotify '{mirror_sp.name}' não existe mais no Spotify. Recriando...")
                 await session.execute(delete(PlaylistSnapshot).where(PlaylistSnapshot.linked_playlist_id == mirror_sp.id))
                 await session.delete(mirror_sp)
                 await session.commit()
                 mirror_sp = None
 
-        if not mirror_sp:
+        if not mirror_sp and await spotify_service.get_valid_token() is not None:
             try:
                 sp_playlists = await spotify_service.get_user_playlists()
                 target_sp_id = None
@@ -393,7 +393,15 @@ class SyncEngine:
                 sp_exists = await spotify_service.playlist_exists(lp.spotify_id)
                 ytm_exists = await ytmusic_service.playlist_exists(lp.ytmusic_id)
 
-                if not sp_exists and not ytm_exists:
+                if sp_exists is None or ytm_exists is None:
+                    msg = (
+                        "Não foi possível verificar as playlists nas plataformas. "
+                        "Verifique se Spotify e YouTube Music estão conectados (a sessão pode ter expirado)."
+                    )
+                    await self.log_action(session, "SYNC_WARNING", msg, level="WARN", playlist_id=lp.id)
+                    raise ValueError(msg)
+
+                if sp_exists is False and ytm_exists is False:
                     # Excluída em AMBAS as plataformas -> TIRA DO SITE!
                     msg = f"Playlist '{lp.name}' foi removida do site pois foi excluída no Spotify e no YouTube Music."
                     print(msg)
@@ -403,10 +411,10 @@ class SyncEngine:
                     await self.log_action(session, "PLAYLIST_REMOVED", msg, level="INFO")
                     return {"status": "removed", "reason": msg}
 
-                if not sp_exists or not ytm_exists:
+                if sp_exists is False or ytm_exists is False:
                     # Excluída em APENAS UMA das plataformas -> SIMPLESMENTE DESVINCULA AS PLAYLISTS!
-                    missing = "Spotify" if not sp_exists else "YouTube Music"
-                    surviving = "YouTube Music" if not sp_exists else "Spotify"
+                    missing = "Spotify" if sp_exists is False else "YouTube Music"
+                    surviving = "YouTube Music" if sp_exists is False else "Spotify"
                     lp.is_unlinked = True
                     lp.sync_enabled = False
                     lp.unlinked_reason = f"Excluída no {missing}"

@@ -134,12 +134,37 @@ def extract_headers_and_cookie(raw: str) -> Dict[str, str]:
 
     return headers
 
+
+def _response_is_logged_in(raw: Dict[str, Any]) -> Optional[bool]:
+    """Verifica no responseContext do InnerTube se o usuário está autenticado."""
+    if not isinstance(raw, dict):
+        return None
+    tracking = raw.get("responseContext", {}).get("serviceTrackingParams", [])
+    for service in tracking:
+        for param in service.get("params", []):
+            key = param.get("key")
+            val = param.get("value")
+            if key in ("logged_in", "yt_li"):
+                if str(val) == "1":
+                    return True
+                if str(val) == "0":
+                    return False
+    return None
+
+
 class YTMusicService:
     def __init__(self):
         self._ytmusic = None
         self._public_ytmusic = None
+        self._auth_cache: Optional[Dict[str, Any]] = None
+        self._auth_cache_ts: float = 0.0
         self.headers_file = os.path.join(settings.DATA_DIR, "headers.json")
         self.oauth_file = os.path.join(settings.DATA_DIR, "oauth.json")
+
+    def invalidate_auth_cache(self):
+        """Limpa o cache de status de autenticação do YouTube Music."""
+        self._auth_cache = None
+        self._auth_cache_ts = 0.0
 
     async def get_auth_mode(self) -> Optional[str]:
         """Identifica o modo de autenticação ativo: 'headers', 'oauth' ou None."""
@@ -250,6 +275,7 @@ class YTMusicService:
                 await session.commit()
 
         self._ytmusic = None
+        self.invalidate_auth_cache()
         return access_token
 
     async def _yt_api_request(
@@ -324,10 +350,90 @@ class YTMusicService:
         self._ytmusic = YTMusic()
         return self._ytmusic
 
-    async def is_authenticated(self) -> bool:
-        """Verifica se há credenciais válidas salvas."""
+    async def verify_auth(self, force: bool = False) -> Dict[str, Any]:
+        """Valida se as credenciais salvas realmente mantêm sessão ativa no YouTube Music."""
+        if not force and self._auth_cache is not None and (time.time() - self._auth_cache_ts) < 15.0:
+            return dict(self._auth_cache)
+
         mode = await self.get_auth_mode()
-        return mode is not None
+        if mode is None:
+            res = {"authenticated": False, "user": None, "expired": False, "mode": None}
+            self._auth_cache = res
+            self._auth_cache_ts = time.time()
+            return dict(res)
+
+        if mode == "headers":
+            try:
+                yt = await self.get_client()
+            except Exception:
+                return {"authenticated": False, "user": None, "expired": False, "mode": "headers"}
+
+            try:
+                info = yt.get_account_info()
+                if isinstance(info, dict) and info.get("accountName"):
+                    res = {
+                        "authenticated": True,
+                        "user": info["accountName"],
+                        "expired": False,
+                        "mode": "headers",
+                    }
+                    self._auth_cache = res
+                    self._auth_cache_ts = time.time()
+                    return dict(res)
+            except Exception:
+                pass
+
+            try:
+                raw = yt._send_request("browse", {"browseId": "FEmusic_liked_playlists"})
+                logged_in = _response_is_logged_in(raw)
+                if logged_in is True:
+                    res = {"authenticated": True, "user": "Conectado", "expired": False, "mode": "headers"}
+                    self._auth_cache = res
+                    self._auth_cache_ts = time.time()
+                    return dict(res)
+                if logged_in is False:
+                    res = {"authenticated": False, "user": None, "expired": True, "mode": "headers"}
+                    self._auth_cache = res
+                    self._auth_cache_ts = time.time()
+                    return dict(res)
+            except Exception as e:
+                err_lower = str(e).lower()
+                if any(k in err_lower for k in ("401", "403", "unauthorized", "must be signed in")):
+                    res = {"authenticated": False, "user": None, "expired": True, "mode": "headers"}
+                    self._auth_cache = res
+                    self._auth_cache_ts = time.time()
+                    return dict(res)
+                return {"authenticated": False, "user": None, "expired": False, "mode": "headers"}
+
+            return {"authenticated": False, "user": None, "expired": False, "mode": "headers"}
+
+        if mode == "oauth":
+            try:
+                data = await self._yt_api_request("GET", "channels", params={"part": "snippet", "mine": "true"})
+                title = "Conectado"
+                items = data.get("items", []) if isinstance(data, dict) else []
+                if items:
+                    title = items[0].get("snippet", {}).get("title") or "Conectado"
+                res = {"authenticated": True, "user": title, "expired": False, "mode": "oauth"}
+                self._auth_cache = res
+                self._auth_cache_ts = time.time()
+                return dict(res)
+            except Exception as e:
+                err_lower = str(e).lower()
+                is_auth_err = any(k in err_lower for k in ("401", "unauthorized", "refresh", "oauth", "token"))
+                if is_auth_err:
+                    res = {"authenticated": False, "user": None, "expired": True, "mode": "oauth"}
+                    self._auth_cache = res
+                    self._auth_cache_ts = time.time()
+                    return dict(res)
+                return {"authenticated": False, "user": None, "expired": False, "mode": "oauth"}
+
+        return {"authenticated": False, "user": None, "expired": False, "mode": mode}
+
+    async def is_authenticated(self) -> bool:
+        """Verifica se há credenciais válidas e sessão ativa no YouTube Music."""
+        status = await self.verify_auth()
+        return bool(status.get("authenticated"))
 
     async def save_headers(self, headers_raw: str):
         """Processa e salva os cabeçalhos/cookies fornecidos pelo usuário."""
@@ -387,6 +493,7 @@ class YTMusicService:
                 pass
 
         self._ytmusic = None
+        self.invalidate_auth_cache()
 
         async with AsyncSessionLocal() as session:
             stmt = select(PlatformCredential).where(PlatformCredential.service == "ytmusic")
@@ -451,6 +558,7 @@ class YTMusicService:
                 with open(self.oauth_file, "w", encoding="utf-8") as f:
                     json.dump(oauth_content, f)
                 self._ytmusic = None
+                self.invalidate_auth_cache()
 
                 async with AsyncSessionLocal() as session:
                     stmt = select(PlatformCredential).where(PlatformCredential.service == "ytmusic")
@@ -479,8 +587,15 @@ class YTMusicService:
     async def get_user_playlists(self) -> List[Dict[str, Any]]:
         """Retorna playlists da biblioteca do usuário."""
         mode = await self.get_auth_mode()
+        if mode is None:
+            raise PermissionError("YouTube Music não conectado.")
 
         if mode == "headers":
+            auth = await self.verify_auth()
+            if not auth.get("authenticated"):
+                raise PermissionError(
+                    "Sessão do YouTube Music expirada ou não autenticada. Reconecte o YouTube Music."
+                )
             yt = await self.get_client()
             playlists_raw = yt.get_library_playlists(limit=100)
             playlists = []
@@ -530,22 +645,42 @@ class YTMusicService:
 
         return playlists
 
-    async def playlist_exists(self, playlist_id: str) -> bool:
-        """Verifica se a playlist existe e é acessível no YouTube Music."""
+    async def playlist_exists(self, playlist_id: str) -> Optional[bool]:
+        """Verifica se a playlist existe no YouTube Music (True=existe, False=excluída, None=indeterminado)."""
         if playlist_id == "LM":
             return True
         mode = await self.get_auth_mode()
+        if mode is None:
+            return None
         try:
             if mode == "headers":
+                auth = await self.verify_auth()
+                if not auth.get("authenticated"):
+                    return None
                 yt = await self.get_client()
-                res = yt.get_playlist(playlist_id, limit=1)
-                return bool(res and res.get("id"))
+                browse_id = playlist_id if playlist_id.startswith("VL") else f"VL{playlist_id}"
+                raw = yt._send_request("browse", {"browseId": browse_id})
+                logged_in = _response_is_logged_in(raw)
+                if logged_in is False:
+                    self.invalidate_auth_cache()
+                    return None
+                if "contents" in raw or "header" in raw:
+                    return True
+                if logged_in is True:
+                    return False
+                return None
             elif mode == "oauth":
                 data = await self._yt_api_request("GET", "playlists", params={"part": "id", "id": playlist_id})
                 return bool(data.get("items"))
-        except Exception:
-            return False
-        return False
+        except Exception as e:
+            err_lower = str(e).lower()
+            if any(k in err_lower for k in ("401", "403", "unauthorized", "must be signed in")):
+                self.invalidate_auth_cache()
+                return None
+            if "404" in err_lower:
+                return False
+            return None
+        return None
 
     async def get_playlist_tracks(self, playlist_id: str) -> List[TrackItem]:
         """Retorna faixas de uma playlist do YouTube Music."""

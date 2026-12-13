@@ -169,15 +169,21 @@ class SpotifyService:
             url = data.get("next")
         return playlists
 
-    async def playlist_exists(self, playlist_id: str) -> bool:
-        """Verifica se a playlist existe e é acessível no Spotify."""
+    async def playlist_exists(self, playlist_id: str) -> Optional[bool]:
+        """Verifica se a playlist existe no Spotify (True=existe, False=excluída, None=indeterminado)."""
         if playlist_id == "LIKED_SONGS":
             return True
+        if await self.get_valid_token() is None:
+            return None
         try:
             res = await self._request("GET", f"/playlists/{playlist_id}?fields=id")
             return bool(res and res.get("id"))
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                return False
+            return None
         except Exception:
-            return False
+            return None
 
     async def get_playlist_tracks(self, playlist_id: str) -> List[TrackItem]:
         """Retorna as faixas de uma playlist do Spotify."""
