@@ -244,6 +244,72 @@ def test_liked_mirror_sync_is_strictly_one_way(monkeypatch):
     asyncio.run(run())
 
 
+def test_ytmusic_verify_auth_persistence_on_transient_errors():
+    async def run():
+        svc = YTMusicService()
+
+        # 1. Sem credenciais no banco -> False / não expirado
+        svc.get_auth_mode = AsyncMock(return_value=None)
+        res_none = await svc.verify_auth(1, force=True)
+        assert res_none["authenticated"] is False
+        assert res_none["expired"] is False
+
+        # 2. Credenciais headers no banco, get_account_info falha mas browse retorna contents sem logged_in
+        svc.get_auth_mode = AsyncMock(return_value="headers")
+        fake_yt = MagicMock()
+        fake_yt.get_account_info.side_effect = KeyError("accountName")
+        fake_yt._send_request.return_value = {"contents": {"singleColumnBrowseResultsRenderer": {}}}
+        svc.get_client = AsyncMock(return_value=fake_yt)
+        res_contents = await svc.verify_auth(1, force=True)
+        assert res_contents["authenticated"] is True
+        assert res_contents["expired"] is False
+
+        # 3. Falha transitória de rede/timeout no verify_auth -> mantém conectado (authenticated=True, verified=False)
+        svc.invalidate_auth_cache(1)
+        fake_yt._send_request.side_effect = TimeoutError("Upstream timeout")
+        res_transient = await svc.verify_auth(1, force=True)
+        assert res_transient["authenticated"] is True
+        assert res_transient["expired"] is False
+        assert res_transient["verified"] is False
+
+        # 4. Sessão explicitamente não logada (logged_in=0) -> expirada
+        svc.invalidate_auth_cache(1)
+        fake_yt._send_request.side_effect = None
+        fake_yt._send_request.return_value = {
+            "responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "0"}]}]}
+        }
+        res_logged_out = await svc.verify_auth(1, force=True)
+        assert res_logged_out["authenticated"] is False
+        assert res_logged_out["expired"] is True
+
+        # 5. Erro HTTP 401 explícito -> expirada
+        svc.invalidate_auth_cache(1)
+        fake_yt._send_request.side_effect = RuntimeError("HTTP 401 Unauthorized")
+        res_401 = await svc.verify_auth(1, force=True)
+        assert res_401["authenticated"] is False
+        assert res_401["expired"] is True
+
+    asyncio.run(run())
+
+
+def test_auth_status_sets_no_store_cache_header():
+    from fastapi.testclient import TestClient
+    from backend.app.core.security import get_optional_user
+    from backend.app.main import app
+
+    async def fake_optional_user():
+        return None
+
+    app.dependency_overrides[get_optional_user] = fake_optional_user
+    try:
+        client = TestClient(app)
+        resp = client.get("/api/auth/status")
+        assert resp.status_code == 200
+        assert "no-store" in resp.headers.get("cache-control", "").lower()
+    finally:
+        app.dependency_overrides.pop(get_optional_user, None)
+
+
 if __name__ == "__main__":
     test_detect_changes_logic()
     test_sync_enabled_toggle_rule()

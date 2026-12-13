@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,9 +62,14 @@ async def _build_status_response(user: Optional[User]) -> PlatformStatusResponse
         try:
             profile = await spotify_service.get_current_user(user.id)
             sp_user = profile.get("display_name") or profile.get("id") or user.display_name
-        except Exception:
-            sp_connected = False
-            sp_user = None
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (401, 403):
+                sp_connected = False
+                sp_user = None
+            else:
+                print(f"Aviso HTTP transitório ao consultar perfil Spotify (user={user.id}): {e}")
+        except Exception as e:
+            print(f"Aviso transitório ao consultar perfil Spotify (user={user.id}): {e}")
 
     ytm_status = await ytmusic_service.verify_auth(user.id)
     ytm_connected = bool(ytm_status.get("authenticated"))
@@ -81,14 +87,16 @@ async def _build_status_response(user: Optional[User]) -> PlatformStatusResponse
 
 
 @router.get("/status", response_model=PlatformStatusResponse)
-async def get_status(user: Optional[User] = Depends(get_optional_user)):
+async def get_status(response: Response, user: Optional[User] = Depends(get_optional_user)):
     """Retorna o estado de autenticação do usuário e das conexões Spotify / YouTube Music."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return await _build_status_response(user)
 
 
 @router.get("/me", response_model=PlatformStatusResponse)
-async def get_me(user: Optional[User] = Depends(get_optional_user)):
+async def get_me(response: Response, user: Optional[User] = Depends(get_optional_user)):
     """Alias para /api/auth/status com os dados do usuário logado."""
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
     return await _build_status_response(user)
 
 
