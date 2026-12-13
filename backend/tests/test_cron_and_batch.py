@@ -177,3 +177,22 @@ def test_sync_playlist_step_pagination(monkeypatch):
         engine._finalize_playlist_sync.assert_awaited_once()
 
     asyncio.run(run())
+
+
+def test_health_and_cron_auth_before_db(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+
+    monkeypatch.setattr(settings, "DATABASE_URL", "")
+    monkeypatch.setattr(settings, "CRON_SECRET", "test-secret")
+
+    client = TestClient(app)
+
+    health_resp = client.get("/api/health")
+    assert health_resp.status_code == 200
+    assert health_resp.json() == {"status": "ok", "database_configured": False}
+
+    cron_resp = client.post("/api/cron/daily-sync")
+    assert cron_resp.status_code == 401
+

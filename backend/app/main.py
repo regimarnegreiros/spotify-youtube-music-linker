@@ -31,6 +31,15 @@ app.include_router(playlists.router)
 app.include_router(tracks.router)
 app.include_router(sync.router)
 
+
+@app.get("/api/health", tags=["health"])
+async def health_check():
+    return {
+        "status": "ok",
+        "database_configured": bool(settings.DATABASE_URL),
+    }
+
+
 # Verificação de diretório com o frontend compilado do Svelte
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DIST_DIR = BASE_DIR / "frontend" / "dist"

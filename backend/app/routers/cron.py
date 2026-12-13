@@ -100,21 +100,17 @@ async def _run_daily_sync(db: AsyncSession, time_budget_sec: float = 220.0) -> D
     }
 
 
-@router.post("/daily-sync")
+@router.post("/daily-sync", dependencies=[Depends(verify_cron_secret)])
 async def trigger_daily_sync_post(
-    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Endpoint diário acionado pelo Vercel Schedules (POST)."""
-    verify_cron_secret(request)
     return await _run_daily_sync(db)
 
 
-@router.get("/daily-sync")
+@router.get("/daily-sync", dependencies=[Depends(verify_cron_secret)])
 async def trigger_daily_sync_get(
-    request: Request,
     db: AsyncSession = Depends(get_db),
 ):
     """Compatibilidade GET para acionamento autenticado do cron diário."""
-    verify_cron_secret(request)
     return await _run_daily_sync(db)
