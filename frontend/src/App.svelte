@@ -20,7 +20,8 @@
     SideBySideTrackPair,
     TrackItem,
     AudioPlaybackState,
-    SyncLogItem
+    SyncLogItem,
+    SyncProgressState
   } from './types';
 
   // Roteamento leve (/ vs /admin)
@@ -33,6 +34,7 @@
   let selectedPlaylist = $state<LinkedPlaylist | null>(null);
   let comparisonData = $state<SideBySideComparisonResponse | null>(null);
   let isSyncing = $state(false);
+  let syncProgress = $state<SyncProgressState | null>(null);
   let isInitialLoading = $state(true);
   let initialLoadError = $state<string | null>(null);
 
@@ -56,7 +58,7 @@
     videoId: null
   });
 
-  let eventSource: EventSource | null = null;
+  let logPollTimer: ReturnType<typeof setInterval> | null = null;
 
   function navigate(path: string) {
     if (typeof window === 'undefined') return;
@@ -88,27 +90,45 @@
     if (typeof window !== 'undefined') {
       window.removeEventListener('popstate', handlePopState);
     }
-    closeEventSource();
+    stopLogPolling();
   });
 
-  function closeEventSource() {
-    if (eventSource) {
-      eventSource.close();
-      eventSource = null;
+  function stopLogPolling() {
+    if (logPollTimer !== null) {
+      clearInterval(logPollTimer);
+      logPollTimer = null;
     }
   }
 
-  function setupEventSource() {
-    if (eventSource) return;
-    eventSource = new EventSource('/api/sync/events');
-    eventSource.addEventListener('sync_log', (e: any) => {
-      try {
-        const logData = JSON.parse(e.data);
-        logsList = [logData, ...logsList.slice(0, 99)];
-      } catch (err) {
-        console.error('Erro ao parsear evento SSE', err);
+  async function pollRecentLogs() {
+    try {
+      const maxId = logsList.reduce((acc, item) => (item.id && item.id > acc ? item.id : acc), 0);
+      const fresh = await api.getLogs(50, maxId > 0 ? maxId : undefined);
+      if (fresh.length > 0) {
+        if (maxId > 0) {
+          const existingIds = new Set(logsList.map(l => l.id).filter(Boolean));
+          const uniqueFresh = fresh.filter(l => !l.id || !existingIds.has(l.id));
+          if (uniqueFresh.length > 0) {
+            logsList = [...uniqueFresh, ...logsList].slice(0, 150);
+          }
+        } else {
+          logsList = fresh;
+        }
       }
-    });
+    } catch {
+      // Silencioso no polling periódico
+    }
+  }
+
+  function startLogPolling() {
+    if (logPollTimer !== null) return;
+    logPollTimer = setInterval(() => {
+      if (isSyncing || showLogsModal) {
+        pollRecentLogs();
+      } else {
+        stopLogPolling();
+      }
+    }, 2500);
   }
 
   async function loadData(isInitial = false) {
@@ -125,7 +145,7 @@
         playlists = [];
         selectedPlaylist = null;
         comparisonData = null;
-        closeEventSource();
+        stopLogPolling();
         return;
       }
 
@@ -134,7 +154,6 @@
       }
 
       playlists = await api.getPlaylists();
-      setupEventSource();
     } catch (e: any) {
       console.error('Erro ao carregar dados iniciais', e);
       if (e instanceof ApiError && e.status === 401) {
@@ -146,7 +165,7 @@
           auto_sync_interval: 1440
         };
         playlists = [];
-        closeEventSource();
+        stopLogPolling();
         return;
       }
       if (isInitial || status === null) {
@@ -165,7 +184,7 @@
     } catch (e) {
       console.error('Erro ao sair', e);
     }
-    closeEventSource();
+    stopLogPolling();
     selectedPlaylist = null;
     comparisonData = null;
     playlists = [];
@@ -190,10 +209,72 @@
     }
   }
 
+  async function runBatchedPlaylistSync(
+    playlist: LinkedPlaylist,
+    force: boolean,
+    playlistIndex: number,
+    playlistCount: number
+  ) {
+    let skipSpIds: string[] = [];
+    let skipYtmIds: string[] = [];
+    let processed = 0;
+    let total: number | null = null;
+    let addedSp = 0;
+    let addedYtm = 0;
+
+    syncProgress = {
+      playlistName: playlist.name,
+      processed: 0,
+      total: 0,
+      addedSp: 0,
+      addedYtm: 0,
+      playlistIndex,
+      playlistCount
+    };
+
+    while (true) {
+      const stepRes = await api.syncPlaylistStep(playlist.id, {
+        batch_size: 20,
+        skip_sp_ids: skipSpIds,
+        skip_ytm_ids: skipYtmIds,
+        processed,
+        total,
+        force
+      });
+
+      addedSp += stepRes.added_sp || 0;
+      addedYtm += stepRes.added_ytm || 0;
+      processed = stepRes.processed ?? processed;
+      total = stepRes.total ?? total ?? 0;
+      skipSpIds = stepRes.skip_sp_ids || skipSpIds;
+      skipYtmIds = stepRes.skip_ytm_ids || skipYtmIds;
+
+      syncProgress = {
+        playlistName: playlist.name,
+        processed,
+        total: total || 0,
+        addedSp,
+        addedYtm,
+        playlistIndex,
+        playlistCount
+      };
+
+      if (stepRes.done) {
+        break;
+      }
+    }
+  }
+
   async function handleSyncAll() {
+    const activeList = playlists.filter(p => p.sync_enabled && !p.is_unlinked);
     isSyncing = true;
+    startLogPolling();
     try {
-      await api.syncAll();
+      // Garantir espelhos atualizados carregando playlists primeiro se a lista estiver vazia
+      const targets = activeList.length > 0 ? activeList : (await api.getPlaylists()).filter(p => p.sync_enabled && !p.is_unlinked);
+      for (let i = 0; i < targets.length; i++) {
+        await runBatchedPlaylistSync(targets[i], false, i + 1, targets.length);
+      }
       await loadData();
       if (selectedPlaylist) {
         await handleSelectPlaylist(selectedPlaylist);
@@ -202,6 +283,9 @@
       alert(`Erro na sincronização: ${e.message}`);
     } finally {
       isSyncing = false;
+      syncProgress = null;
+      await pollRecentLogs();
+      if (!showLogsModal) stopLogPolling();
     }
   }
 
@@ -277,9 +361,15 @@
   }
 
   async function handleSyncIndividual(id: number) {
+    const target = playlists.find(p => p.id === id) || (selectedPlaylist?.id === id ? selectedPlaylist : null);
     isSyncing = true;
+    startLogPolling();
     try {
-      await api.syncPlaylist(id);
+      if (target) {
+        await runBatchedPlaylistSync(target, true, 1, 1);
+      } else {
+        await api.syncPlaylist(id);
+      }
       await loadData();
       if (selectedPlaylist && selectedPlaylist.id === id) {
         await handleSelectPlaylist(selectedPlaylist);
@@ -288,6 +378,9 @@
       alert(`Erro ao sincronizar: ${e.message}`);
     } finally {
       isSyncing = false;
+      syncProgress = null;
+      await pollRecentLogs();
+      if (!showLogsModal) stopLogPolling();
     }
   }
 
@@ -343,11 +436,23 @@
     try {
       const logs = await api.getLogs(50);
       logsList = logs;
-      showLogsModal = true;
-    } catch (e) {
-      showLogsModal = true;
+    } catch {
+      // Mantém logs existentes se falhar
     }
+    showLogsModal = true;
+    startLogPolling();
   }
+
+  function handleCloseLogs() {
+    showLogsModal = false;
+    if (!isSyncing) stopLogPolling();
+  }
+
+  let syncPercent = $derived.by(() => {
+    if (!syncProgress) return 0;
+    if (syncProgress.total <= 0) return 100;
+    return Math.min(100, Math.round((syncProgress.processed / syncProgress.total) * 100));
+  });
 </script>
 
 {#if isInitialLoading || (initialLoadError && status === null)}
@@ -379,6 +484,42 @@
     />
 
     <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-8 pb-28">
+      {#if syncProgress}
+        <div class="mb-6 p-4 rounded-2xl bg-zinc-900 border border-emerald-500/30 shadow-lg space-y-2.5">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2 font-semibold text-white">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>
+                Sincronizando <strong>{syncProgress.playlistName}</strong>
+                {#if syncProgress.playlistCount > 1}
+                  ({syncProgress.playlistIndex} de {syncProgress.playlistCount})
+                {/if}
+              </span>
+            </div>
+            <div class="text-zinc-400 font-mono">
+              {#if syncProgress.total > 0}
+                {syncProgress.processed} / {syncProgress.total} faixas ({syncPercent}%)
+              {:else}
+                Verificando alterações e atualizando snapshots...
+              {/if}
+            </div>
+          </div>
+
+          <div class="w-full h-2 rounded-full bg-zinc-950 border border-zinc-800 overflow-hidden">
+            <div
+              class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300"
+              style="width: {syncProgress.total > 0 ? syncPercent : 100}%"
+            ></div>
+          </div>
+
+          {#if syncProgress.addedSp > 0 || syncProgress.addedYtm > 0}
+            <div class="text-[11px] text-zinc-400">
+              Adicionadas até agora: <span class="text-emerald-400 font-medium">{syncProgress.addedSp} no Spotify</span> · <span class="text-red-400 font-medium">{syncProgress.addedYtm} no YouTube Music</span>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       {#if !selectedPlaylist}
         <!-- Visão 1: Painel Geral com Conexões e Playlists -->
         <ConnectionCards {status} onStatusChange={() => loadData()} />
@@ -431,7 +572,7 @@
     {#if showLogsModal}
       <SyncLogsModal
         logs={logsList}
-        onClose={() => { showLogsModal = false; }}
+        onClose={handleCloseLogs}
         onRefresh={handleOpenLogs}
       />
     {/if}
