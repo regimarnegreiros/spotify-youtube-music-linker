@@ -306,7 +306,12 @@ class YTMusicService:
 
         auth_type, raw_dict, _ = await self._load_user_credential(user_id)
         if auth_type == "headers" and isinstance(raw_dict, dict):
-            return YTMusic(auth=raw_dict)
+            clean_dict = {
+                k: v
+                for k, v in raw_dict.items()
+                if v is not None and (k.lower() != "x-goog-visitor-id" or str(v).strip() != "")
+            }
+            return YTMusic(auth=clean_dict)
 
         if auth_type == "oauth" and isinstance(raw_dict, dict):
             oauth_creds = None
@@ -338,8 +343,15 @@ class YTMusicService:
         if mode == "headers":
             try:
                 yt = await self.get_client(user_id)
-            except Exception:
-                return {"authenticated": False, "user": None, "expired": False, "mode": "headers"}
+            except Exception as e:
+                print(f"Aviso get_client YTM headers (user={user_id}): {e}")
+                return {
+                    "authenticated": True,
+                    "user": "Conectado",
+                    "expired": False,
+                    "verified": False,
+                    "mode": "headers",
+                }
 
             try:
                 info = yt.get_account_info()
@@ -348,6 +360,7 @@ class YTMusicService:
                         "authenticated": True,
                         "user": info["accountName"],
                         "expired": False,
+                        "verified": True,
                         "mode": "headers",
                     }
                     self._auth_cache[user_id] = (time.time(), res)
@@ -358,23 +371,54 @@ class YTMusicService:
             try:
                 raw = yt._send_request("browse", {"browseId": "FEmusic_liked_playlists"})
                 logged_in = _response_is_logged_in(raw)
-                if logged_in is True:
-                    res = {"authenticated": True, "user": "Conectado", "expired": False, "mode": "headers"}
-                    self._auth_cache[user_id] = (time.time(), res)
-                    return dict(res)
                 if logged_in is False:
-                    res = {"authenticated": False, "user": None, "expired": True, "mode": "headers"}
+                    res = {
+                        "authenticated": False,
+                        "user": None,
+                        "expired": True,
+                        "verified": True,
+                        "mode": "headers",
+                    }
                     self._auth_cache[user_id] = (time.time(), res)
                     return dict(res)
+                if logged_in is True or (isinstance(raw, dict) and ("contents" in raw or "header" in raw)):
+                    res = {
+                        "authenticated": True,
+                        "user": "Conectado",
+                        "expired": False,
+                        "verified": True,
+                        "mode": "headers",
+                    }
+                    self._auth_cache[user_id] = (time.time(), res)
+                    return dict(res)
+                print(f"Aviso verify_auth YTM browse indeterminado (user={user_id})")
+                return {
+                    "authenticated": True,
+                    "user": "Conectado",
+                    "expired": False,
+                    "verified": False,
+                    "mode": "headers",
+                }
             except Exception as e:
                 err_lower = str(e).lower()
                 if any(k in err_lower for k in ("401", "403", "unauthorized", "must be signed in")):
-                    res = {"authenticated": False, "user": None, "expired": True, "mode": "headers"}
+                    res = {
+                        "authenticated": False,
+                        "user": None,
+                        "expired": True,
+                        "verified": True,
+                        "mode": "headers",
+                    }
                     self._auth_cache[user_id] = (time.time(), res)
                     return dict(res)
-                return {"authenticated": False, "user": None, "expired": False, "mode": "headers"}
-
-            return {"authenticated": False, "user": None, "expired": False, "mode": "headers"}
+                print(f"Aviso verify_auth YTM headers (user={user_id}): {e}")
+                return {
+                    "authenticated": True,
+                    "user": "Conectado",
+                    "expired": False,
+                    "verified": False,
+                    "mode": "headers",
+                }
 
         if mode == "oauth":
             try:
@@ -385,17 +429,38 @@ class YTMusicService:
                 items = data.get("items", []) if isinstance(data, dict) else []
                 if items:
                     title = items[0].get("snippet", {}).get("title") or "Conectado"
-                res = {"authenticated": True, "user": title, "expired": False, "mode": "oauth"}
+                res = {
+                    "authenticated": True,
+                    "user": title,
+                    "expired": False,
+                    "verified": True,
+                    "mode": "oauth",
+                }
                 self._auth_cache[user_id] = (time.time(), res)
                 return dict(res)
             except Exception as e:
                 err_lower = str(e).lower()
-                is_auth_err = any(k in err_lower for k in ("401", "unauthorized", "refresh", "oauth", "token"))
+                is_auth_err = any(
+                    k in err_lower for k in ("401", "unauthorized", "invalid_grant", "refresh", "oauth", "token")
+                )
                 if is_auth_err:
-                    res = {"authenticated": False, "user": None, "expired": True, "mode": "oauth"}
+                    res = {
+                        "authenticated": False,
+                        "user": None,
+                        "expired": True,
+                        "verified": True,
+                        "mode": "oauth",
+                    }
                     self._auth_cache[user_id] = (time.time(), res)
                     return dict(res)
-                return {"authenticated": False, "user": None, "expired": False, "mode": "oauth"}
+                print(f"Aviso verify_auth YTM oauth (user={user_id}): {e}")
+                return {
+                    "authenticated": True,
+                    "user": "Conectado",
+                    "expired": False,
+                    "verified": False,
+                    "mode": "oauth",
+                }
 
         return {"authenticated": False, "user": None, "expired": False, "mode": mode}
 
@@ -443,10 +508,19 @@ class YTMusicService:
             "x-goog-authuser": parsed.get("x-goog-authuser", "0"),
             "authorization": parsed.get("authorization", "SAPISIDHASH dummy"),
         }
+        if parsed.get("x-goog-visitor-id") and str(parsed["x-goog-visitor-id"]).strip():
+            headers_dict["x-goog-visitor-id"] = str(parsed["x-goog-visitor-id"]).strip()
 
         try:
             test_ytm = YTMusic(auth=headers_dict)
             _ = test_ytm.sapisid
+            if "x-goog-visitor-id" not in headers_dict:
+                try:
+                    vid = test_ytm.base_headers.get("X-Goog-Visitor-Id")
+                    if isinstance(vid, str) and vid.strip():
+                        headers_dict["x-goog-visitor-id"] = vid.strip()
+                except Exception:
+                    pass
         except Exception as e:
             raise ValueError(f"Cabeçalhos inválidos ou não aceitos pelo YouTube Music: {str(e)}") from e
 

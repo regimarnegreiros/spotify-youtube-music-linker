@@ -25,6 +25,7 @@ export class ApiError extends Error {
 async function apiFetch<T>(path: string, init: RequestInit = {}, fallbackMsg = 'Erro na requisição'): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    cache: 'no-store',
     credentials: 'include'
   });
 
