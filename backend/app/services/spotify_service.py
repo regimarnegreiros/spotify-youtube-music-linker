@@ -295,6 +295,8 @@ class SpotifyService:
 
     async def add_tracks_to_playlist(self, user_id: int, playlist_id: str, track_ids: List[str]):
         """Adiciona faixas a uma playlist (em lotes de 100)."""
+        if playlist_id == "LIKED_SONGS":
+            return
         uris = [f"spotify:track:{tid}" if not tid.startswith("spotify:track:") else tid for tid in track_ids]
         for i in range(0, len(uris), 100):
             batch = uris[i:i + 100]
@@ -302,6 +304,8 @@ class SpotifyService:
 
     async def remove_tracks_from_playlist(self, user_id: int, playlist_id: str, track_ids: List[str]):
         """Remove faixas de uma playlist."""
+        if playlist_id == "LIKED_SONGS":
+            return
         tracks = [{"uri": f"spotify:track:{tid}" if not tid.startswith("spotify:track:") else tid} for tid in track_ids]
         for i in range(0, len(tracks), 100):
             batch = tracks[i:i + 100]
@@ -339,6 +343,8 @@ class SpotifyService:
 
     async def deduplicate_playlist(self, user_id: int, playlist_id: str):
         """Remove músicas duplicadas mantendo apenas uma ocorrência de cada faixa."""
+        if playlist_id == "LIKED_SONGS":
+            return
         tracks = await self.get_playlist_tracks(user_id, playlist_id)
         seen = set()
         unique_ids = []

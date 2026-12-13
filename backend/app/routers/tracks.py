@@ -84,9 +84,9 @@ async def manual_link_track(
     await db.commit()
 
     try:
-        if req.ytmusic_video_id:
+        if req.ytmusic_video_id and lp.ytmusic_id != "LM":
             await ytmusic_service.add_tracks_to_playlist(current_user.id, lp.ytmusic_id, [req.ytmusic_video_id])
-        if req.spotify_track_id:
+        if req.spotify_track_id and lp.spotify_id != "LIKED_SONGS":
             await spotify_service.add_tracks_to_playlist(current_user.id, lp.spotify_id, [req.spotify_track_id])
     except Exception as e:
         print(f"Aviso ao adicionar faixa após vínculo manual: {e}")

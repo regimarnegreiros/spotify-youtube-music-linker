@@ -119,6 +119,131 @@ def test_sync_enabled_toggle_rule():
     assert len(active_playlists) == 2
     assert all(p["id"] in [1, 3] for p in active_playlists)
 
+
+def test_native_liked_lists_never_modified_at_service_layer():
+    async def run():
+        sp = SpotifyService()
+        sp._request = AsyncMock()
+        sp.get_playlist_tracks = AsyncMock()
+
+        await sp.add_tracks_to_playlist(1, "LIKED_SONGS", ["track_1"])
+        await sp.remove_tracks_from_playlist(1, "LIKED_SONGS", ["track_1"])
+        await sp.deduplicate_playlist(1, "LIKED_SONGS")
+
+        sp._request.assert_not_called()
+        sp.get_playlist_tracks.assert_not_called()
+
+        ytm = YTMusicService()
+        ytm.get_auth_mode = AsyncMock()
+        ytm.get_client = AsyncMock()
+        ytm._yt_api_request = AsyncMock()
+
+        for protected_id in ("LM", "LL"):
+            await ytm.add_tracks_to_playlist(1, protected_id, ["vid_1"])
+            await ytm.remove_tracks_from_playlist(1, protected_id, [{"videoId": "vid_1"}])
+
+        ytm.get_auth_mode.assert_not_called()
+        ytm.get_client.assert_not_called()
+        ytm._yt_api_request.assert_not_called()
+
+    asyncio.run(run())
+
+
+def test_liked_mirror_sync_is_strictly_one_way(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from backend.app.schemas.playlist import TrackItem
+    from backend.app.services import sync_engine as engine_module
+
+    class FakeResult:
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+    class FakeSession:
+        async def execute(self, stmt):
+            return FakeResult()
+
+        async def commit(self):
+            pass
+
+        def add(self, obj):
+            pass
+
+    @asynccontextmanager
+    async def fake_session_ctx():
+        yield FakeSession()
+
+    monkeypatch.setattr(engine_module, "AsyncSessionLocal", fake_session_ctx)
+
+    engine = engine_module.SyncEngine()
+    engine.log_action = AsyncMock()
+    engine.get_or_match_ytm_track = AsyncMock(return_value="ytm_new_1")
+    engine.get_or_match_spotify_track = AsyncMock(return_value="sp_new_1")
+
+    add_sp_mock = AsyncMock()
+    add_ytm_mock = AsyncMock()
+    monkeypatch.setattr(engine_module.spotify_service, "add_tracks_to_playlist", add_sp_mock)
+    monkeypatch.setattr(engine_module.ytmusic_service, "add_tracks_to_playlist", add_ytm_mock)
+
+    sp_tracks = [TrackItem(id="sp_1", title="Track SP", artist="Artist A", duration_ms=180000, duration_str="3:00")]
+    ytm_tracks = [TrackItem(id="ytm_1", title="Track YTM", artist="Artist B", duration_ms=190000, duration_str="3:10")]
+
+    async def run():
+        session = FakeSession()
+
+        # Caso 1: Espelho "Curtidas no Spotify" (LIKED_SONGS -> YTM mirror)
+        lp_liked_sp = SimpleNamespace(
+            id=2,
+            user_id=1,
+            name="Curtidas no Spotify",
+            spotify_id="LIKED_SONGS",
+            ytmusic_id="PL_MIRROR",
+            is_liked_mirror=True,
+        )
+        diff_sp = await engine._compute_sync_diff(session, 1, lp_liked_sp, sp_tracks, ytm_tracks)
+        assert diff_sp["to_match_sp_ordered"] == ["sp_1"]
+        assert diff_sp["to_match_ytm_ordered"] == []
+        assert diff_sp["ytm_removed_ids"] == set()
+
+        res_sp = await engine._process_match_batch(
+            session, 1, lp_liked_sp, ["sp_1"], ["ytm_1"], diff_sp["sp_map"], diff_sp["ytm_map"]
+        )
+        assert res_sp["added_sp"] == 0
+        assert res_sp["added_ytm"] == 1
+        add_sp_mock.assert_not_called()
+        add_ytm_mock.assert_awaited_once_with(1, "PL_MIRROR", ["ytm_new_1"])
+
+        add_sp_mock.reset_mock()
+        add_ytm_mock.reset_mock()
+
+        # Caso 2: Espelho "Curtidas no YouTube" (LM -> Spotify mirror)
+        lp_liked_ytm = SimpleNamespace(
+            id=1,
+            user_id=1,
+            name="Curtidas no YouTube",
+            spotify_id="SP_MIRROR",
+            ytmusic_id="LM",
+            is_liked_mirror=True,
+        )
+        diff_ytm = await engine._compute_sync_diff(session, 1, lp_liked_ytm, sp_tracks, ytm_tracks)
+        assert diff_ytm["to_match_ytm_ordered"] == ["ytm_1"]
+        assert diff_ytm["to_match_sp_ordered"] == []
+        assert diff_ytm["sp_removed_ids"] == set()
+
+        res_ytm = await engine._process_match_batch(
+            session, 1, lp_liked_ytm, ["sp_1"], ["ytm_1"], diff_ytm["sp_map"], diff_ytm["ytm_map"]
+        )
+        assert res_ytm["added_ytm"] == 0
+        assert res_ytm["added_sp"] == 1
+        add_ytm_mock.assert_not_called()
+        add_sp_mock.assert_awaited_once_with(1, "SP_MIRROR", ["sp_new_1"])
+
+    asyncio.run(run())
+
+
 if __name__ == "__main__":
     test_detect_changes_logic()
     test_sync_enabled_toggle_rule()

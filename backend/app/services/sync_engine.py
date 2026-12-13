@@ -447,52 +447,59 @@ class SyncEngine:
             ).scalars().all()
         }
 
+        can_write_sp = lp.spotify_id != "LIKED_SONGS"
+        can_write_ytm = lp.ytmusic_id != "LM"
+
         sp_added_ids = set(sp_map.keys()) - set(snap_sp_rows.keys())
-        sp_removed_ids = set(snap_sp_rows.keys()) - set(sp_map.keys())
+        sp_removed_ids = (set(snap_sp_rows.keys()) - set(sp_map.keys())) if can_write_ytm else set()
         ytm_added_ids = set(ytm_map.keys()) - set(snap_ytm_rows.keys())
-        ytm_removed_ids = set(snap_ytm_rows.keys()) - set(ytm_map.keys())
+        ytm_removed_ids = (set(snap_ytm_rows.keys()) - set(ytm_map.keys())) if can_write_sp else set()
 
-        existing_sp_to_ytm: Dict[str, str] = {}
-        if sp_map:
-            stmt_sp_m = select(TrackMapping).where(
-                TrackMapping.user_id == user_id,
-                TrackMapping.spotify_track_id.in_(list(sp_map.keys())),
-                TrackMapping.match_status.in_(("EXACT", "MANUAL_OVERRIDE")),
-                TrackMapping.ytmusic_video_id.isnot(None),
-            )
-            existing_sp_to_ytm = {
-                m.spotify_track_id: m.ytmusic_video_id
-                for m in (await session.execute(stmt_sp_m)).scalars().all()
+        to_match_sp_ordered: List[str] = []
+        if can_write_ytm:
+            existing_sp_to_ytm: Dict[str, str] = {}
+            if sp_map:
+                stmt_sp_m = select(TrackMapping).where(
+                    TrackMapping.user_id == user_id,
+                    TrackMapping.spotify_track_id.in_(list(sp_map.keys())),
+                    TrackMapping.match_status.in_(("EXACT", "MANUAL_OVERRIDE")),
+                    TrackMapping.ytmusic_video_id.isnot(None),
+                )
+                existing_sp_to_ytm = {
+                    m.spotify_track_id: m.ytmusic_video_id
+                    for m in (await session.execute(stmt_sp_m)).scalars().all()
+                }
+
+            missing_on_ytm_ids = {
+                sp_tid
+                for sp_tid in sp_map.keys()
+                if sp_tid not in existing_sp_to_ytm or existing_sp_to_ytm[sp_tid] not in ytm_map
             }
+            to_match_sp_set = sp_added_ids.union(missing_on_ytm_ids)
+            to_match_sp_ordered = [t.id for t in sp_current if t.id in to_match_sp_set]
 
-        missing_on_ytm_ids = {
-            sp_tid
-            for sp_tid in sp_map.keys()
-            if sp_tid not in existing_sp_to_ytm or existing_sp_to_ytm[sp_tid] not in ytm_map
-        }
-        to_match_sp_set = sp_added_ids.union(missing_on_ytm_ids)
-        to_match_sp_ordered = [t.id for t in sp_current if t.id in to_match_sp_set]
+        to_match_ytm_ordered: List[str] = []
+        if can_write_sp:
+            existing_ytm_to_sp: Dict[str, str] = {}
+            if ytm_map:
+                stmt_ytm_m = select(TrackMapping).where(
+                    TrackMapping.user_id == user_id,
+                    TrackMapping.ytmusic_video_id.in_(list(ytm_map.keys())),
+                    TrackMapping.match_status.in_(("EXACT", "MANUAL_OVERRIDE")),
+                    TrackMapping.spotify_track_id.isnot(None),
+                )
+                existing_ytm_to_sp = {
+                    m.ytmusic_video_id: m.spotify_track_id
+                    for m in (await session.execute(stmt_ytm_m)).scalars().all()
+                }
 
-        existing_ytm_to_sp: Dict[str, str] = {}
-        if ytm_map:
-            stmt_ytm_m = select(TrackMapping).where(
-                TrackMapping.user_id == user_id,
-                TrackMapping.ytmusic_video_id.in_(list(ytm_map.keys())),
-                TrackMapping.match_status.in_(("EXACT", "MANUAL_OVERRIDE")),
-                TrackMapping.spotify_track_id.isnot(None),
-            )
-            existing_ytm_to_sp = {
-                m.ytmusic_video_id: m.spotify_track_id
-                for m in (await session.execute(stmt_ytm_m)).scalars().all()
+            missing_on_sp_ids = {
+                ytm_vid
+                for ytm_vid in ytm_map.keys()
+                if ytm_vid not in existing_ytm_to_sp or existing_ytm_to_sp[ytm_vid] not in sp_map
             }
-
-        missing_on_sp_ids = {
-            ytm_vid
-            for ytm_vid in ytm_map.keys()
-            if ytm_vid not in existing_ytm_to_sp or existing_ytm_to_sp[ytm_vid] not in sp_map
-        }
-        to_match_ytm_set = ytm_added_ids.union(missing_on_sp_ids)
-        to_match_ytm_ordered = [t.id for t in ytm_current if t.id in to_match_ytm_set]
+            to_match_ytm_set = ytm_added_ids.union(missing_on_sp_ids)
+            to_match_ytm_ordered = [t.id for t in ytm_current if t.id in to_match_ytm_set]
 
         return {
             "sp_map": sp_map,
@@ -524,42 +531,43 @@ class SyncEngine:
                     vid = await self.get_or_match_ytm_track(local_session, user_id, track)
                     return (track, vid)
 
-        matched_sp_to_ytm = (
-            await asyncio.gather(*[match_sp_track(tid) for tid in sp_batch_ids])
-            if sp_batch_ids
-            else []
-        )
-
         ytm_to_add: List[str] = []
-        for track, ytm_vid in matched_sp_to_ytm:
-            if ytm_vid:
-                if ytm_vid not in ytm_map and ytm_vid not in ytm_to_add:
-                    ytm_to_add.append(ytm_vid)
+        if lp.ytmusic_id != "LM":
+            matched_sp_to_ytm = (
+                await asyncio.gather(*[match_sp_track(tid) for tid in sp_batch_ids])
+                if sp_batch_ids
+                else []
+            )
+
+            for track, ytm_vid in matched_sp_to_ytm:
+                if ytm_vid:
+                    if ytm_vid not in ytm_map and ytm_vid not in ytm_to_add:
+                        ytm_to_add.append(ytm_vid)
+                        await self.log_action(
+                            session,
+                            user_id,
+                            "TRACK_ADDED",
+                            f"Música '{track.title}' adicionada ao YouTube Music",
+                            level="SUCCESS",
+                            playlist_id=lp.id,
+                            platform="ytmusic",
+                            track_name=track.title,
+                        )
+                else:
+                    unmatched += 1
                     await self.log_action(
                         session,
                         user_id,
-                        "TRACK_ADDED",
-                        f"Música '{track.title}' adicionada ao YouTube Music",
-                        level="SUCCESS",
+                        "MATCH_FAILED",
+                        f"Correspondência exata não encontrada para '{track.title}' - {track.artist}",
+                        level="WARN",
                         playlist_id=lp.id,
                         platform="ytmusic",
                         track_name=track.title,
                     )
-            else:
-                unmatched += 1
-                await self.log_action(
-                    session,
-                    user_id,
-                    "MATCH_FAILED",
-                    f"Correspondência exata não encontrada para '{track.title}' - {track.artist}",
-                    level="WARN",
-                    playlist_id=lp.id,
-                    platform="ytmusic",
-                    track_name=track.title,
-                )
 
-        if ytm_to_add:
-            await ytmusic_service.add_tracks_to_playlist(user_id, lp.ytmusic_id, ytm_to_add)
+            if ytm_to_add:
+                await ytmusic_service.add_tracks_to_playlist(user_id, lp.ytmusic_id, ytm_to_add)
 
         async def match_ytm_track(vid: str):
             track = ytm_map[vid]
@@ -568,42 +576,43 @@ class SyncEngine:
                     sp_id = await self.get_or_match_spotify_track(local_session, user_id, track)
                     return (track, sp_id)
 
-        matched_ytm_to_sp = (
-            await asyncio.gather(*[match_ytm_track(vid) for vid in ytm_batch_ids])
-            if ytm_batch_ids
-            else []
-        )
-
         sp_to_add: List[str] = []
-        for track, sp_tid in matched_ytm_to_sp:
-            if sp_tid:
-                if sp_tid not in sp_map and sp_tid not in sp_to_add:
-                    sp_to_add.append(sp_tid)
+        if lp.spotify_id != "LIKED_SONGS":
+            matched_ytm_to_sp = (
+                await asyncio.gather(*[match_ytm_track(vid) for vid in ytm_batch_ids])
+                if ytm_batch_ids
+                else []
+            )
+
+            for track, sp_tid in matched_ytm_to_sp:
+                if sp_tid:
+                    if sp_tid not in sp_map and sp_tid not in sp_to_add:
+                        sp_to_add.append(sp_tid)
+                        await self.log_action(
+                            session,
+                            user_id,
+                            "TRACK_ADDED",
+                            f"Música '{track.title}' adicionada ao Spotify",
+                            level="SUCCESS",
+                            playlist_id=lp.id,
+                            platform="spotify",
+                            track_name=track.title,
+                        )
+                else:
+                    unmatched += 1
                     await self.log_action(
                         session,
                         user_id,
-                        "TRACK_ADDED",
-                        f"Música '{track.title}' adicionada ao Spotify",
-                        level="SUCCESS",
+                        "MATCH_FAILED",
+                        f"Correspondência exata não encontrada para '{track.title}' - {track.artist}",
+                        level="WARN",
                         playlist_id=lp.id,
                         platform="spotify",
                         track_name=track.title,
                     )
-            else:
-                unmatched += 1
-                await self.log_action(
-                    session,
-                    user_id,
-                    "MATCH_FAILED",
-                    f"Correspondência exata não encontrada para '{track.title}' - {track.artist}",
-                    level="WARN",
-                    playlist_id=lp.id,
-                    platform="spotify",
-                    track_name=track.title,
-                )
 
-        if sp_to_add:
-            await spotify_service.add_tracks_to_playlist(user_id, lp.spotify_id, sp_to_add)
+            if sp_to_add:
+                await spotify_service.add_tracks_to_playlist(user_id, lp.spotify_id, sp_to_add)
 
         return {
             "added_sp": len(sp_to_add),
@@ -631,51 +640,53 @@ class SyncEngine:
             except Exception as e:
                 print(f"Aviso ao deduplicar playlist do Spotify: {e}")
 
-        for tid in sp_removed_ids:
-            stmt_m = select(TrackMapping).where(
-                TrackMapping.user_id == user_id,
-                TrackMapping.spotify_track_id == tid,
-            )
-            m = (await session.execute(stmt_m)).scalars().first()
-            if m and m.ytmusic_video_id and m.ytmusic_video_id in ytm_map:
-                try:
-                    await ytmusic_service.remove_tracks_from_playlist(
-                        user_id, lp.ytmusic_id, [{"videoId": m.ytmusic_video_id}]
-                    )
-                    await self.log_action(
-                        session,
-                        user_id,
-                        "TRACK_REMOVED",
-                        f"Música '{m.title}' removida do YouTube Music (propagação de remoção do Spotify)",
-                        playlist_id=lp.id,
-                        platform="ytmusic",
-                        track_name=m.title,
-                    )
-                except Exception as e:
-                    print(f"Erro ao remover do YTM: {e}")
+        if lp.ytmusic_id != "LM":
+            for tid in sp_removed_ids:
+                stmt_m = select(TrackMapping).where(
+                    TrackMapping.user_id == user_id,
+                    TrackMapping.spotify_track_id == tid,
+                )
+                m = (await session.execute(stmt_m)).scalars().first()
+                if m and m.ytmusic_video_id and m.ytmusic_video_id in ytm_map:
+                    try:
+                        await ytmusic_service.remove_tracks_from_playlist(
+                            user_id, lp.ytmusic_id, [{"videoId": m.ytmusic_video_id}]
+                        )
+                        await self.log_action(
+                            session,
+                            user_id,
+                            "TRACK_REMOVED",
+                            f"Música '{m.title}' removida do YouTube Music (propagação de remoção do Spotify)",
+                            playlist_id=lp.id,
+                            platform="ytmusic",
+                            track_name=m.title,
+                        )
+                    except Exception as e:
+                        print(f"Erro ao remover do YTM: {e}")
 
-        for vid in ytm_removed_ids:
-            stmt_m = select(TrackMapping).where(
-                TrackMapping.user_id == user_id,
-                TrackMapping.ytmusic_video_id == vid,
-            )
-            m = (await session.execute(stmt_m)).scalars().first()
-            if m and m.spotify_track_id and m.spotify_track_id in sp_map:
-                try:
-                    await spotify_service.remove_tracks_from_playlist(
-                        user_id, lp.spotify_id, [m.spotify_track_id]
-                    )
-                    await self.log_action(
-                        session,
-                        user_id,
-                        "TRACK_REMOVED",
-                        f"Música '{m.title}' removida do Spotify (propagação de remoção do YouTube)",
-                        playlist_id=lp.id,
-                        platform="spotify",
-                        track_name=m.title,
-                    )
-                except Exception as e:
-                    print(f"Erro ao remover do Spotify: {e}")
+        if lp.spotify_id != "LIKED_SONGS":
+            for vid in ytm_removed_ids:
+                stmt_m = select(TrackMapping).where(
+                    TrackMapping.user_id == user_id,
+                    TrackMapping.ytmusic_video_id == vid,
+                )
+                m = (await session.execute(stmt_m)).scalars().first()
+                if m and m.spotify_track_id and m.spotify_track_id in sp_map:
+                    try:
+                        await spotify_service.remove_tracks_from_playlist(
+                            user_id, lp.spotify_id, [m.spotify_track_id]
+                        )
+                        await self.log_action(
+                            session,
+                            user_id,
+                            "TRACK_REMOVED",
+                            f"Música '{m.title}' removida do Spotify (propagação de remoção do YouTube)",
+                            playlist_id=lp.id,
+                            platform="spotify",
+                            track_name=m.title,
+                        )
+                    except Exception as e:
+                        print(f"Erro ao remover do Spotify: {e}")
 
         if reload_tracks or sp_removed_ids or ytm_removed_ids:
             try:

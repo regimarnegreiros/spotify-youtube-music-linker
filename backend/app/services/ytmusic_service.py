@@ -812,7 +812,7 @@ class YTMusicService:
 
     async def add_tracks_to_playlist(self, user_id: int, playlist_id: str, video_ids: List[str]):
         """Adiciona faixas a uma playlist do YouTube Music."""
-        if not video_ids:
+        if not video_ids or playlist_id in ("LM", "LL"):
             return
 
         mode = await self.get_auth_mode(user_id)
@@ -849,7 +849,7 @@ class YTMusicService:
 
     async def remove_tracks_from_playlist(self, user_id: int, playlist_id: str, track_items: List[Any]):
         """Remove faixas de uma playlist do YouTube Music."""
-        if not track_items:
+        if not track_items or playlist_id in ("LM", "LL"):
             return
 
         mode = await self.get_auth_mode(user_id)
